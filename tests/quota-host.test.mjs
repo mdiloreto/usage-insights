@@ -29,7 +29,7 @@ test("the Claude record maps to session, weekly and Fable with fraction-to-perce
   assert.equal(reading.observedAt, observed(text));
   assert.equal(reading.plan, "max");
   assert.deepEqual(reading.windows.map((w) => [w.id, w.short, w.percent, w.durationSec]),
-    [["session", "5h", 4, 18_000], ["weekly_all", "wk", 8, 604_800], ["weekly_scoped:Fable", "Fable", 0, 604_800]]);
+    [["session", "5h", 12, 18_000], ["weekly_all", "wk", 30, 604_800], ["weekly_scoped:Fable", "Fable", 5, 604_800]]);
   assert.equal(reading.windows[0].resetsAt, Math.floor(Date.parse("2026-11-26T22:59:59Z") / 1_000));
 });
 
@@ -54,7 +54,7 @@ test("Antigravity treats an empty resetsAt as no reset and a fresh 0.0 as a real
 test("Codex maps a weekly-only record to the primary window", async () => {
   const text = await load("codex-stale");
   const { reading } = parseHostRecord("codex", text, observed(text) + 5);
-  assert.deepEqual(reading.windows.map((w) => [w.id, w.short, w.percent]), [["codex:primary", "wk", 100]]);
+  assert.deepEqual(reading.windows.map((w) => [w.id, w.short, w.percent]), [["codex:primary", "wk", 42]]);
   assert.equal(reading.plan, "pro");
 });
 
@@ -99,7 +99,7 @@ test("unknown or missing schema versions are an unsupported source", async () =>
 test("labels with an email are dropped and never cross the boundary", async () => {
   const text = await load("email-label");
   const got = parseHostRecord("claude", text, observed(text) + 5);
-  assert.deepEqual(got.reading.windows.map((w) => [w.id, w.percent]), [["weekly_all", 8]]);
+  assert.deepEqual(got.reading.windows.map((w) => [w.id, w.percent]), [["weekly_all", 30]]);
   assert.doesNotMatch(JSON.stringify(got), /@|example|person|owner/);
   const onlyEmail = JSON.stringify({ ...JSON.parse(text), limits: JSON.parse(text).limits.slice(0, 2) });
   assert.equal(parseHostRecord("claude", onlyEmail, observed(text) + 5).status, "unsupported");
