@@ -188,8 +188,9 @@ sh scripts/install-quota.sh host --providers "claude codex" --interval 120 --app
 ```
 
 Without `--apply` it writes nothing. With it, differing files are replaced
-without a backup, hand edits included, and the timer is enabled and started: it
-then asks the listed providers about every minute, enrolled or not.
+without a backup, hand edits included, and the timer is enabled and started. It
+then asks the listed providers on timer passes (subject to the spacing described
+below), enrolled or not.
 
 - `--providers` takes space-separated Omarchy collector ids; the default is the
   list in the repository's service unit. `--interval` is the pause between
@@ -205,8 +206,10 @@ then asks the listed providers about every minute, enrolled or not.
   without local changes to the installed files.
 - It never changes an enrollment. A new host still needs the separate `enroll`
   step, and an enrolled one stays enrolled through an upgrade.
-- Symbolic links, unsafe directories and an existing quota helper without a
-  usable `grant.lock` are refused.
+- It refuses a symbolic link among the files it writes and the install
+  directories, an install directory that others can write, and an existing quota
+  helper without a usable `grant.lock`. It does not check the directories above
+  `HOME` or above a custom `XDG_CONFIG_HOME`.
 
 The refresh helper (`scripts/quota/refresh.py`) needs `python3`, a systemd user
 manager and Omarchy's collectors
