@@ -42,13 +42,14 @@ exec ${shellQuote(node)} "\$HOME/.local/lib/herdr-quota-v1/scripts/quota/main.mj
 export async function createBundle(bundle, mode) {
   await mkdir(bundle, { mode: 0o700 }); // Never replace an existing bundle.
   try {
+    // The lock comes first so an interrupted copy leaves a bundle a later host apply can complete.
+    await writeFile(path.join(bundle, "grant.lock"), "", { mode: 0o600, flag: "wx" });
     for (const file of BUNDLE_FILES) {
       const target = path.join(bundle, file);
       await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
       await copyFile(path.join(root, file), target);
       if (mode !== undefined) await chmod(target, mode);
     }
-    await writeFile(path.join(bundle, "grant.lock"), "", { mode: 0o600, flag: "wx" });
   } catch (error) {
     await rm(bundle, { recursive: true, force: true });
     throw error;
@@ -260,7 +261,9 @@ async function sourceCommit() {
   };
   const top = git("rev-parse", "--show-toplevel");
   if (!top || await realpath(top) !== await realpath(root)) return null;
-  const sources = [...BUNDLE_FILES, HELPER, `${UNITS}/${SERVICE}`, `${UNITS}/${TIMER}`];
+  // The installer's own files count too: they render what gets installed.
+  const sources = [...BUNDLE_FILES, HELPER, `${UNITS}/${SERVICE}`, `${UNITS}/${TIMER}`,
+    "scripts/quota/install.mjs", "scripts/quota/host-install.mjs"];
   if (git("status", "--porcelain", "--untracked-files=all", "--", ...sources) !== "") return null;
   const head = git("rev-parse", "--verify", "HEAD");
   return /^[0-9a-f]{40}$/.test(head) ? head : null;
@@ -271,6 +274,8 @@ export async function hostInstall(args) {
   try {
     if (!supportedRuntime()) refuse("Linux and Node 22.15 or newer are required");
     const chosen = options(args);
+    // Taken on both sides of the apply: a checkout that moves in between names neither commit.
+    const commit = chosen.apply ? await sourceCommit() : null;
     const sources = await renderSources(chosen);
     const paths = layout(await homeDirectory(), sources);
     const report = await preflight(paths);
@@ -292,7 +297,7 @@ export async function hostInstall(args) {
         throw new Error(`systemctl --user ${command[0]} did not succeed`);
       }
     }
-    await replace(paths.stamp, `${JSON.stringify({ commit: await sourceCommit(),
+    await replace(paths.stamp, `${JSON.stringify({ commit: await sourceCommit() === commit ? commit : null,
       providers: sources.providers, interval: chosen.interval })}\n`, 0o600);
     return 0;
   } catch (error) {

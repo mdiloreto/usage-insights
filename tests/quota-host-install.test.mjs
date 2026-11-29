@@ -439,16 +439,45 @@ test("the no-argument install still refuses an existing bundle", async (t) => {
   assert.deepEqual(await f.state(), before);
 });
 
-test("the stamp names HEAD only for a clean checkout that is its own git top level", async (t) => {
+async function checkout(dir) {
+  for (const file of SOURCES) {
+    await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+    await copyFile(path.join(repo, file), path.join(dir, file));
+  }
+  return dir;
+}
+
+test("a no-argument install killed during the copy is completed by a host apply", async (t) => {
+  const f = await fixture(t);
+  const dir = await checkout(path.join(f.base, "interrupted"));
+  // Copying from a FIFO blocks, which holds the install part way through the bundle.
+  const blocked = path.join(dir, "scripts/quota/main.mjs");
+  await unlink(blocked);
+  await exec("/usr/bin/mkfifo", [blocked]);
+  const child = spawn("/bin/sh", [path.join(dir, "scripts/install-quota.sh")],
+    { env: f.env, stdio: "ignore" });
+  const exited = once(child, "exit");
+  t.after(() => child.kill("SIGKILL"));
+  const copied = path.join(f.bundle, "scripts/quota/host.mjs");
+  while (await access(copied).then(() => false, () => true)) {
+    assert.equal(child.exitCode, null, "the install ended before it blocked");
+    await delay(20);
+  }
+  child.kill("SIGKILL");
+  await exited;
+  await missing(f.files.launcher);
+  const lock = await identity(f.files.lock);
+  await f.apply();
+  assert.deepEqual(await identity(f.files.lock), lock);
+  for (const file of CODE) {
+    assert.equal(await readFile(path.join(f.bundle, file), "utf8"), await source(file));
+  }
+  await access(f.files.launcher);
+});
+
+async function gitFixture(t) {
   const f = await fixture(t);
   await symlink("/usr/bin/git", path.join(f.bin, "git"));
-  const checkout = async (dir) => {
-    for (const file of SOURCES) {
-      await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
-      await copyFile(path.join(repo, file), path.join(dir, file));
-    }
-    return dir;
-  };
   const git = async (dir, ...args) => (await exec("/usr/bin/git", ["-C", dir, "-c", "user.name=Fixture",
     "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
     { env: { HOME: f.base, GIT_CONFIG_NOSYSTEM: "1" } })).stdout.trim();
@@ -463,17 +492,42 @@ test("the stamp names HEAD only for a clean checkout that is its own git top lev
     assert.equal(result.code, 0, result.stderr);
     return (await f.stamp()).commit;
   };
+  return { f, git, commit, stamped };
+}
 
+test("the stamp names HEAD only for a clean checkout that is its own git top level", async (t) => {
+  const { f, git, commit, stamped } = await gitFixture(t);
   const clean = await checkout(path.join(f.base, "clean"));
   assert.equal(await stamped(clean), null);
   const head = await commit(clean);
   await writeFile(path.join(clean, "unrelated"), "not installed\n");
   assert.equal(await stamped(clean), head);
-  await appendFile(path.join(clean, "scripts/quota/refresh.py"), "# local change\n");
-  assert.equal(await stamped(clean), null);
+  for (const [file, comment] of [["scripts/quota/refresh.py", "#"], ["scripts/quota/install.mjs", "//"],
+    ["scripts/quota/host-install.mjs", "//"]]) {
+    await appendFile(path.join(clean, file), `${comment} local change\n`);
+    assert.equal(await stamped(clean), null, file);
+    await git(clean, "checkout", "-q", "--", file);
+    assert.equal(await stamped(clean), head, file);
+  }
 
   const outer = path.join(f.base, "outer");
   await checkout(path.join(outer, "inner"));
   await commit(outer);
   assert.equal(await stamped(path.join(outer, "inner")), null);
+});
+
+test("a checkout that moves during an apply is stamped with no commit", async (t) => {
+  const { f, git, commit, stamped } = await gitFixture(t);
+  const dir = await checkout(path.join(f.base, "moving"));
+  const head = await commit(dir);
+  await writeFile(path.join(f.bin, "systemctl"), `#!/bin/sh
+if [ "$2" = daemon-reload ]; then
+  echo "# moved" >> "${dir}/scripts/quota/refresh.py"
+  GIT_CONFIG_NOSYSTEM=1 /usr/bin/git -C "${dir}" -c user.name=Fixture \\
+    -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q -a -m moved
+fi
+`, { mode: 0o700 });
+  assert.equal(await stamped(dir), null);
+  assert.notEqual(await git(dir, "rev-parse", "HEAD"), head);
+  assert.equal(await git(dir, "status", "--porcelain"), "");
 });
