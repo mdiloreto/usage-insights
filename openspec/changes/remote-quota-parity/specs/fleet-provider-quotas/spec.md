@@ -6,8 +6,8 @@ For an allowlisted provider, the helper MAY read the owning host's Omarchy usage
 
 #### Scenario: Read a fresh host-native record
 
-- **WHEN** the host's `claude.json` record has `schemaVersion` 1, `ready` true, `limitsStale` false and a `limitsFetchedAt` within the freshness bound, with a Session window at 0.04 and a Weekly window at 0.08
-- **THEN** the helper returns those windows as 4% and 8% with their reset times, source "Omarchy collector", and the record's fetch time as the observation time
+- **WHEN** the host's `claude.json` record has `schemaVersion` 1, `ready` true, `limitsStale` false and a `limitsFetchedAt` within the freshness bound, with a Session window at 0.12 and a Weekly window at 0.30
+- **THEN** the helper returns those windows as 12% and 30% with their reset times, source "Omarchy collector", and the record's fetch time as the observation time
 
 #### Scenario: Refuse an unknown schema version
 
@@ -79,7 +79,7 @@ The expanded details SHALL group quotas under one header per machine (This Compu
 #### Scenario: Collapse the Linux machine
 
 - **WHEN** the user clicks the Linux header in the details
-- **THEN** its provider rows hide, the header keeps a one-line summary such as `Claude wk 8% · Codex wk 100% · Copilot mo 100%`, and This Computer stays expanded
+- **THEN** its provider rows hide, the header keeps a one-line summary such as `Claude wk 30% · Codex wk 42% · Copilot mo 60%`, and This Computer stays expanded
 
 #### Scenario: Reopen the details later
 

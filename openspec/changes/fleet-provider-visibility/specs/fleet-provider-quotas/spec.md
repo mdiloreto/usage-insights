@@ -137,7 +137,7 @@ Usage credits and monthly spend SHALL show only the amount, currency or unit, ca
 
 #### Scenario: Display an observed monthly row
 
-- **WHEN** the verified reading shows `$531.73 / $600.00 spent · Resets Dec 1`
+- **WHEN** the verified reading shows `$120.00 / $500.00 spent · Resets Dec 1`
 - **THEN** details show that amount, unit and reset label with its observation age
 
 #### Scenario: Reject an ambiguous monetary row
