@@ -40,19 +40,19 @@ In Local + Remote, keep both groups identifiable as the bar narrows. Reuse nativ
 Illustrative labels and numbers only:
 
 ```text
-Bottom bar, Follow Space (remote)   Linux [Codex 5h 38% ▰ · week 61% ▰] [Claude —]
-Bottom bar, Local + Remote wide     This Computer [Codex 5h 0% ▰ · week 26% ▰] [Claude …]  |  Linux [Codex 5h 38% ▰ · week 61% ▰] [Claude …]
-Bottom bar, narrow                  This Computer [Codex 5h 0% · wk 26%]  |  Linux [Codex 5h 38% · wk 61%]
-Bottom bar, tighter                 This Computer [Codex wk 26%]  |  Linux [Codex wk 61%] [Claude —]
+Bottom bar, Follow Space (remote)   Linux [Codex 5h 30% ▰ · week 45% ▰] [Claude —]
+Bottom bar, Local + Remote wide     This Computer [Codex 5h 12% ▰ · week 20% ▰] [Claude …]  |  Linux [Codex 5h 30% ▰ · week 45% ▰] [Claude …]
+Bottom bar, narrow                  This Computer [Codex 5h 12% · wk 20%]  |  Linux [Codex 5h 30% · wk 45%]
+Bottom bar, tighter                 This Computer [Codex wk 20%]  |  Linux [Codex wk 45%] [Claude —]
 
 Click details
   This Computer
-    Codex / Plus · 5h 0%, resets 14:20 · CLI · observed 2m ago
+    Codex / <plan> · 5h 12%, resets 14:20 · CLI · observed 2m ago
     Focused session (local): …
     Windows: 5h · weekly
   Linux (selected)
-    Codex / Plus · 5h 38%, resets 14:20 · CLI · 3m ago                 [Refresh Linux · Codex]
-    Claude · plan unavailable · Frontier credit 41% · monthly $531.73 / $600.00, resets Dec 1  [Refresh Linux · Claude]
+    Codex / <plan> · 5h 30%, resets 14:20 · CLI · 3m ago                 [Refresh Linux · Codex]
+    Claude · plan unavailable · Frontier credit 24% · monthly $120.00 / $500.00, resets Dec 1  [Refresh Linux · Claude]
     Windows: 5h · weekly · Fable (observed)
   Build box (registered, not enrolled) · helper not installed
 ```
@@ -94,8 +94,8 @@ Do not show a routine technical coverage card. When a machine is stale or unread
 
 ```text
 Insights · Machine [All | This Computer | mateod-arch]   Period [This week]
-Quotas · This Computer   [Codex 5h ▰ 0% · wk ▰ 26%] [Claude …]
-Quotas · mateod-arch      [Codex 5h ▰ 38% · wk ▰ 61%] [Claude —]
+Quotas · This Computer   [Codex 5h ▰ 12% · wk ▰ 20%] [Claude …]
+Quotas · mateod-arch      [Codex 5h ▰ 30% · wk ▰ 45%] [Claude —]
 Token history · All · chart by machine (This Computer + mateod-arch) · heatmap/filters
 ```
 
@@ -164,7 +164,7 @@ Token history · All · chart by machine (This Computer + mateod-arch) · heatma
 
 - The guard decision came late: an earlier attempt hit the provider's Free usage limit, and the Anthropic fallback lacked an API key. `dotfiles-sync-guard.agent` subsequently returned a conditional GO for unmanaged live-only state under `~/.config/herdr-app/mods/{insights-fleet-canary,usage-limits-fleet-canary}`, with no chezmoi source or live-snapshot repo owning those paths.
 - Both mods passed `herdr-app check` in an isolated App home seeded with a copy of the enrollment file. The frozen 95-file candidate was then applied by atomic per-mod directory exchange using macOS `renamex_np` with `RENAME_SWAP`. Of the 95 files, 94 matched the manifest; `mods/insights-fleet-canary/mod.json` deliberately retained the Mac title `Insights canario` rather than `Insights Canary`. The Mac-local `runtime.json`, `jsconfig.json` and `gpui-kit.d.ts` were preserved. The enrollment digest stayed `ba0addbc295ad4caa8a3d476e067901c4493e62f97732af16f86f981f0df9e98`; the normal `omarchy-glass-insights` layout and stable `mods/insights` and `mods/usage-limits` were unchanged. The active layout stayed `omarchy-glass-fleet-canary` with zero App errors. Backups under `~/.local/state/herdr-insights/` are `fleet-canary-20261124T031224Z` (original canary) and `fleet-canary-20261124T033940Z` (first applied build).
-- Follow Space showed `mateod-arch | Claude — | Codex wk 100% · 3d 11h` in a Linux space and `This Computer | Claude 5h 8% · wk 15% | Codex wk 100% · 3d 11h | OpenCode today 8.4M` in a local space. The enrolled Linux helper supplied a real remote Codex reading; the coordinator refreshed it on its five-minute cadence, with host `codex.json` written at 00:14:48 local time. Remote Claude remained `— / Unavailable · No quota reading available`; no Copilot entry was present. The native Local Claude values do not qualify the remote Claude plan path, and no unqualified monetary values were shown.
+- Follow Space showed `mateod-arch | Claude — | Codex wk 42% · 3d 11h` in a Linux space and `This Computer | Claude 5h 12% · wk 30% | Codex wk 42% · 3d 11h | OpenCode today 3.0M` in a local space. The enrolled Linux helper supplied a real remote Codex reading; the coordinator refreshed it on its five-minute cadence, with host `codex.json` written at 00:14:48 local time. Remote Claude remained `— / Unavailable · No quota reading available`; no Copilot entry was present. The native Local Claude values do not qualify the remote Claude plan path, and no unqualified monetary values were shown.
 - The canary's own **Insights Fleet** tab showed **All | This Computer | mateod-arch**, the notice “Export is available only for This Computer.”, and stacked machine quotas with This Computer first, native meters, percentages, resets, plan and source labels. There was no routine coverage card; degradation appeared inline (for example, `This Computer · Showing older usage data · 2m old`). `Token history by machine · 52 weeks · 32.6B tokens` included both hosts in the legend.
 - Live qualification exposed a Core discovery defect: the App passed Core's `PATH` to the mod child, starting with `/Applications/SnowSQL.app/Contents/MacOS`. `findCore()` in [`machine-dashboard.mjs`](../../../mods/insights/core/machine-dashboard.mjs) had checked only the first entry, so remote scopes reported “could not reach that machine”. The fix scans every absolute `PATH` entry for `herdr-core` or `hc` and accepts a configured `core` override whose directory is any `PATH` entry. Three new or updated host-independent cases were covered; [`machine-dashboard.test.mjs`](../../../tests/machine-dashboard.test.mjs) passed all 10 tests, the full suite reported 441 tests (437 passed, 4 skipped, 0 failed), and `npm run check` passed. After applying rebuilt candidate `c7783318389b281250799b4d8a972a9e26c776cbb2868dbc234134d584ae7b5b`, remote history loaded and the notice disappeared. A temporary `core` key in the Mac's `settings.json` did not change the child `PATH` and was reverted byte-for-byte. Task 1.3 has advanced but remains open for Mac qualification of the mounted-owner matrix, hide/reopen, expiry, version mismatch and receiver binding.
 - The saved canary was restored by the same atomic exchange. The App stayed on `omarchy-glass-fleet-canary` with zero errors, and the enrollment file and local Insights store retained their digests. The rebuilt canary was then reapplied and re-verified. `data/insights-fleet-canary/` and `data/usage-limits-fleet-canary/` were empty, confirming that the rejected trial's quota cache was not imported.
