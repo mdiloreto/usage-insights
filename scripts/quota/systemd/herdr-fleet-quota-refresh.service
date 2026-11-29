@@ -1,0 +1,9 @@
+[Unit]
+Description=herdr-fleet-quota headless refresh (Claude + Copilot + Codex + Antigravity, limits only)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+UMask=0077
+TimeoutStartSec=360
+ExecStart=%h/.local/bin/herdr-fleet-quota-refresh claude copilot codex agy
