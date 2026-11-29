@@ -128,8 +128,10 @@ beside the quotas allows, and nothing extra otherwise.
   computer, a local file with no sign-in or network call. The dashboard only
   shows what a bar has read.
 - **Another machine:** its providers are not asked until you install the quota
-  helper there (Linux: `sh scripts/install-quota.sh`, then the same with
-  `enroll`) and add that grant by hand to a viewer's enrollment file:
+  helper there (Linux: `sh scripts/install-quota.sh`, or the
+  [host command](#install-or-upgrade-a-linux-host), then
+  `sh scripts/install-quota.sh enroll`) and add that grant by hand to a viewer's
+  enrollment file:
   `<app home>/data/fleet-quota/enrollments.json` for the dashboard,
   `<app home>/data/fleet-quota-canary/enrollments.json` for the bar. `enroll`
   prints only the binding; you write the rest of the grant (each mod's
@@ -145,8 +147,8 @@ beside the quotas allows, and nothing extra otherwise.
     collector record is current.
   - Copilot and Antigravity only from the Omarchy collector's record.
   - A manual refresh may also run `~/.local/bin/herdr-fleet-quota-refresh` on
-    that machine, if present. That program is not part of this repository and may
-    contact the provider.
+    that machine, if present. That is the [refresh helper](#install-or-upgrade-a-linux-host),
+    and it may contact the provider.
 
   Under one grant, the helper starts a CLI quota check for a provider at most
   every five minutes, or every 30 seconds on a manual refresh, and less often
@@ -169,10 +171,67 @@ To stop the bar on this computer from asking, clear each provider in both the
 Remote reads continue, from the dashboard too, until you run
 `sh scripts/install-quota.sh revoke` on the machine being read (this computer as
 well, if you enrolled it): its helper then refuses before asking anyone.
-Revoking stops only the helper. A bar loaded on that machine, and an Omarchy
-collector or its refresh timer (not part of this repository), keep asking
-providers; the Insights timer from `install-headless.sh` keeps reading local
-session files.
+Revoking stops only the quota helper. A bar loaded on that machine, Omarchy's
+own refresher and the refresh timer below keep asking providers; the Insights
+timer from `install-headless.sh` keeps reading local session files.
+
+#### Install or upgrade a Linux host
+
+One command installs or upgrades, from the checkout it runs in, both the quota
+helper and the refresh helper with its systemd user timer (Linux, Node 22.15 or
+newer):
+
+```sh
+sh scripts/install-quota.sh host            # report only: same, differs or missing
+sh scripts/install-quota.sh host --apply    # install or upgrade
+sh scripts/install-quota.sh host --providers "claude codex" --interval 120 --apply
+```
+
+Without `--apply` it writes nothing. With it, differing files are replaced
+without a backup, hand edits included, and the timer is enabled and started. It
+then asks the listed providers on timer passes (subject to the spacing described
+below), enrolled or not.
+
+- `--providers` takes space-separated Omarchy collector ids; the default is the
+  list in the repository's service unit. `--interval` is the pause between
+  passes, 30 to 3600 seconds, default 60. Neither is remembered: pass them again
+  on every upgrade.
+- It writes the quota helper (`~/.local/lib/herdr-quota-v1/` and
+  `~/.local/bin/herdr-quota-v1`), the refresh helper
+  (`~/.local/bin/herdr-fleet-quota-refresh`), and
+  `herdr-fleet-quota-refresh.service` and `.timer` in
+  `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config`). A successful apply
+  records the providers, interval and source commit in `installed.json` beside
+  the quota helper; the commit is `null` unless it comes from a git checkout
+  without local changes to the installed files.
+- It never changes an enrollment. A new host still needs the separate `enroll`
+  step, and an enrolled one stays enrolled through an upgrade.
+- It refuses a symbolic link among the files it writes and the install
+  directories, an install directory that others can write, and an existing quota
+  helper without a usable `grant.lock`. It does not check the directories above
+  `HOME` or above a custom `XDG_CONFIG_HOME`.
+
+The refresh helper (`scripts/quota/refresh.py`) needs `python3`, a systemd user
+manager and Omarchy's collectors
+(`$OMARCHY_PATH/bin/omarchy-agent-usage-<id>`, default `/usr/share/omarchy`),
+with each provider signed in on that host. Without linger the timer runs only
+while you have a session; the installer does not enable it.
+
+- Claude, Codex and Antigravity (`agy`) are collected through quota-only
+  adapters that skip the local history scan, and fail without a fallback if the
+  collector's interface no longer matches. Other ids run their collector with
+  `--limits-only`.
+- Each collector gets 100 seconds. After a failure that provider waits 60
+  seconds, doubling up to 900; after a success it waits 60, or 150 for Claude,
+  however short the timer interval is.
+- It renews no sign-in itself.
+- It writes Omarchy's usage records in
+  `$XDG_STATE_HOME/omarchy/agents/usage/` and keeps its retry state and lock in
+  `$XDG_STATE_HOME/herdr-fleet-quota/` (default `~/.local/state`).
+
+To stop it, run
+`systemctl --user disable --now herdr-fleet-quota-refresh.timer`; the next
+`host --apply` enables it again.
 
 ## Development
 

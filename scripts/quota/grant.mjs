@@ -16,7 +16,7 @@ const PROC_LIMIT = 4 * 1024;
 const MAX_ANCESTORS = 16;
 const MARKER_BYTES = 32;
 
-async function readOwnedFile(file, size) {
+export async function readOwnedFile(file, size) {
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
@@ -191,7 +191,7 @@ async function writeMarker(file, bytes) {
   }
 }
 
-async function withGrant(exclusive, action) {
+export async function withGrant(exclusive, action) {
   if (process.platform !== "linux") throw new Error("unsupported platform");
   const dir = await bundleDirectory();
   const handle = await readOwnedFile(path.join(dir, "grant.lock"), 0);
