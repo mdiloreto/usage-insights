@@ -31,8 +31,8 @@ const now = () => Math.floor(Date.now() / 1000);
 const workspace = "work_fixture_123";
 const userId = "user_fixture_123";
 const email = "private-fixture@example.invalid";
-const FRONTIER_MONEY = { currency: "$", usedMinor: 27_899, limitMinor: 2_000_000 };
-const MONTHLY_MONEY = { currency: "$", usedMinor: 53_173, limitMinor: 60_000, resetLabel: "Dec 1" };
+const FRONTIER_MONEY = { currency: "$", usedMinor: 480_000, limitMinor: 2_000_000 };
+const MONTHLY_MONEY = { currency: "$", usedMinor: 12_000, limitMinor: 50_000, resetLabel: "Dec 1" };
 
 const FAKE_CLI = String.raw`
 import assert from "node:assert/strict";
@@ -282,7 +282,7 @@ async function fixture(t, { install = true, useDefault = false, session } = {}) 
     assert.equal(res.stderr, "");
     assert.doesNotMatch(res.stdout, /sensitive-test-value|private-fixture|private-session-id|work_fixture_123|user_fixture_123|523e4567|\/raw\/path|\/secret\/path/);
     const withoutMoneyUnit = res.stdout.replaceAll(/"currency"\s*:\s*"\$"/g, "");
-    assert.doesNotMatch(withoutMoneyUnit, /\$|531\.73|600\.00|America\/Argentina\/Buenos_Aires/);
+    assert.doesNotMatch(withoutMoneyUnit, /\$|120\.00|500\.00|America\/Montevideo/);
     const dto = JSON.parse(res.stdout);
     assert.deepEqual(Object.keys(dto), ["version", "provider", "status", "readAt", "attemptedAt", "retryAt", "binding", "reading"]);
     assert.equal(dto.version, WIRE_VERSION);
@@ -662,13 +662,13 @@ async function optInFrontier(f, mode, percent = 1) {
   await writeFile(file, JSON.stringify({ cwd: workspace }), { mode: 0o600 });
   const reset = new Date((now() + 20 * 86_400) * 1_000);
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Argentina/Buenos_Aires", month: "short", day: "numeric",
+    timeZone: "America/Montevideo", month: "short", day: "numeric",
     hour: "numeric", minute: "2-digit", hour12: true,
   }).formatToParts(reset).map(({ type, value }) => [type, value]));
   const resetText = `${parts.month} ${parts.day}, ${parts.hour}:${parts.minute}${parts.dayPeriod.toLowerCase()}` +
-    " (America/Argentina/Buenos_Aires)";
+    " (America/Montevideo)";
   f.data.frontierScreen = "  Frontier model credit\n" +
-    `  ▏━━━━━━━━━━━━    ${percent}% used\n  $278.99 of $20,000 used · Resets ${resetText}`;
+    `  ▏━━━━━━━━━━━━    ${percent}% used\n  $4,800.00 of $20,000 used · Resets ${resetText}`;
   f.data.frontierWorkspace = workspace;
   f.data.frontierMode = mode;
   f.data.claude = { rate_limits_available: true, rate_limits: null };
@@ -688,7 +688,7 @@ test("installed opted-in Claude helper publishes Frontier credit with verified i
     durationSec: null, resetsAt: reply.reading.windows[0].resetsAt, money: FRONTIER_MONEY,
   }]);
   assert.ok(Math.abs(reply.reading.windows[0].resetsAt - now() - 20 * 86_400) < 90);
-  assert.doesNotMatch(JSON.stringify(reply), /\$\d|278\.99|20,000|Argentina|INJECTED/);
+  assert.doesNotMatch(JSON.stringify(reply), /\$\d|4,800\.00|20,000|Montevideo|INJECTED/);
   assert.deepEqual(await f.calls(), ["claude: auth status", "claude: get_usage", "claude: auth status",
     "claude: interactive", "claude: interactive /usage", "claude: interactive Enter", "claude: auth status"]);
   await assert.rejects(access(path.join(f.home, "INJECTED")), { code: "ENOENT" });
@@ -707,7 +707,7 @@ test("installed opted-in Claude helper publishes Frontier credit with verified i
   assert.deepEqual(projectReading(data.reading, reply.readAt, true).current.windows, [projected]);
   for (const percent of [0, 100]) {
     const dto = structuredClone(reply);
-    Object.assign(dto.reading.windows[0], { percent, amountUsd: 278.99, short: "fake", long: "fake" });
+    Object.assign(dto.reading.windows[0], { percent, amountUsd: 4800.00, short: "fake", long: "fake" });
     assert.deepEqual(parse(dto).data.reading.windows[0], { ...projected, percent });
   }
   for (const [key, value] of [["resetsAt", null], ["resetsAt", reply.reading.observedAt],
@@ -813,7 +813,7 @@ for (const [scenario, status, expected] of [
         durationSec: null, resetsAt: result.reading.windows[0].resetsAt, money: FRONTIER_MONEY,
       }]);
       assert.ok(result.reading.windows[0].resetsAt > result.readAt);
-      assert.doesNotMatch(JSON.stringify(result), /\$\d|278\.99|20,000|Argentina|INJECTED/);
+      assert.doesNotMatch(JSON.stringify(result), /\$\d|4,800\.00|20,000|Montevideo|INJECTED/);
       for (const [op, status] of [["read", "cached"], ["refresh", "cooldown"]]) {
         const deferred = await f.quota(op, "claude", true);
         assert.equal(deferred.status, status);
@@ -860,8 +860,8 @@ for (const [scenario, status, expected] of [
   });
 }
 
-const monthlyScreen = "  Usage credits\n  ▏━━━━━━━━━━━━    88% used\n" +
-  "  $531.73 / $600.00 spent · Resets Dec 1 (America/Argentina/Buenos_Aires)";
+const monthlyScreen = "  Usage credits\n  ▏━━━━━━━━━━━━    24% used\n" +
+  "  $120.00 / $500.00 spent · Resets Dec 1 (America/Montevideo)";
 
 test("Claude cache never splices a spend sidecar into plan or joins later credit to earlier plan", async (t) => {
   if (!await access("/usr/bin/tmux", constants.X_OK).then(() => true, () => false)) return t.skip("tmux unavailable");
@@ -870,7 +870,7 @@ test("Claude cache never splices a spend sidecar into plan or joins later credit
   assert.equal(plan.status, "fresh");
   assert.equal(plan.reading.windows.some(({ id }) => id === "weekly_scoped:Fable"), true);
   await f.changeState((state) => {
-    state.reading.monthlySpendLimit = { id: "monthly_spend_limit", percent: 88,
+    state.reading.monthlySpendLimit = { id: "monthly_spend_limit", percent: 24,
       resetsAt: null, durationSec: null, money: MONTHLY_MONEY };
   }, "claude");
   const cached = await f.quota("read", "claude", true);
@@ -922,7 +922,7 @@ for (const [name, expected, explicit = true] of [
     await f.config();
     const reply = await f.quota("read", "claude", true);
     assert.equal(reply.status, expected.length ? "fresh" : "unavailable");
-    assert.doesNotMatch(JSON.stringify(reply), /\$\d|531\.73|600\.00|America\/Argentina\/Buenos_Aires/);
+    assert.doesNotMatch(JSON.stringify(reply), /\$\d|120\.00|500\.00|America\/Montevideo/);
     const calls = ["claude: auth status", ...(explicit ? [] : ["claude: get_usage"]), "claude: auth status",
       "claude: interactive", "claude: interactive /usage", "claude: interactive Enter", "claude: auth status"];
     assert.deepEqual(await f.calls(), calls);
@@ -962,7 +962,7 @@ for (const [name, expected, explicit = true] of [
     assert.deepEqual(projectReading(data.reading, reply.readAt, true).current.windows, typed);
     if (name !== "monthly-only") return;
     assert.deepEqual(windows, [{ id: "monthly_spend_limit", short: "Monthly usage credits", long: "Monthly usage credits",
-      percent: 88, resetsAt: null, durationSec: null, money: MONTHLY_MONEY }]);
+      percent: 24, resetsAt: null, durationSec: null, money: MONTHLY_MONEY }]);
     assert.deepEqual(parse({ ...reply, provider: "codex" }, "codex"), { reason: "malformed" });
     assert.deepEqual(parse({ ...reply, reading: { ...reply.reading, account: null } }), { reason: "malformed" });
     for (const patch of [{ resetsAt: now() + 3_600 }, { durationSec: 86_400 }, { percent: 101 }]) {
@@ -970,7 +970,7 @@ for (const [name, expected, explicit = true] of [
       assert.deepEqual(parse({ ...reply, reading }), { reason: "malformed" });
     }
     for (const percent of [0, 100]) {
-      const reading = { ...reply.reading, windows: [{ ...windows[0], percent, short: "forged", amountUsd: 531.73 }] };
+      const reading = { ...reply.reading, windows: [{ ...windows[0], percent, short: "forged", amountUsd: 120.00 }] };
       assert.deepEqual(parse({ ...reply, reading }).data.reading.windows, [{ ...typed[0], percent }]);
     }
   });
@@ -1435,7 +1435,7 @@ test("Claude uses a fresh host record and never starts the CLI", async (t) => {
   assert.equal(got.reading.source, "host");
   assert.equal(got.reading.plan, "max");
   assert.deepEqual(got.reading.windows.map((w) => [w.id, w.percent]),
-    [["session", 4], ["weekly_all", 8], ["weekly_scoped:Fable", 0]]);
+    [["session", 12], ["weekly_all", 30], ["weekly_scoped:Fable", 5]]);
   await noCliCalls(f);
 });
 
@@ -1446,7 +1446,7 @@ test("Claude source selection: stale record with CLI, no record with CLI, neithe
   assert.equal(cli.status, "fresh");
   assert.equal(cli.reading.source, "cli");
   assert.equal(typeof cli.reading.account, "string");
-  // One source per reading: the stale record's 4% session is not mixed into the CLI's.
+  // One source per reading: the stale record's 12% session is not mixed into the CLI's.
   assert.equal(cli.reading.windows.find((w) => w.id === "session").percent, 0);
   assert.ok((await f.calls()).includes("claude: get_usage"));
 
@@ -1478,7 +1478,7 @@ test("Codex asks its CLI first and uses a fresh host record only when the CLI gi
   const host = await f.quota("read", "codex");
   assert.equal(host.status, "fresh");
   assert.equal(host.reading.source, "host");
-  assert.deepEqual(host.reading.windows.map((w) => [w.id, w.percent]), [["codex:primary", 100]]);
+  assert.deepEqual(host.reading.windows.map((w) => [w.id, w.percent]), [["codex:primary", 42]]);
 });
 
 test("refresh rereads first and runs the host refresh only for a stale record", async (t) => {
