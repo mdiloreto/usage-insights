@@ -27,8 +27,8 @@ const { FLEET_PREFS_KEY, fleetAdapter, sharedFleetPrefs } = await import(`${root
 const { LOCAL_COLLAPSE_KEY } = await import(`${root}/fleet/model.js`);
 const { VERSION } = await import(`${root}/fleet-quota/protocol.mjs`);
 const { effectivePrefs } = await import(`${root}/lib/prefs.js`);
-const { DENSITY, barModel: buildBarModel, groupWidth, segmentView } = await import(`${root}/lib/view.js`);
-const { fleetBar } = await import(`${root}/fleet/model.js`);
+const { DENSITY, barModel: buildBarModel, chooseDensity, groupWidth, segmentView, sessionNumbersWidth } = await import(`${root}/lib/view.js`);
+const { fleetBar, localMeter } = await import(`${root}/fleet/model.js`);
 const { RESOURCES_KEY, resourcePills } = await import(`${root}/fleet/resources.js`);
 const { ALL_PROVIDERS, PROVIDERS } = await import(`${root}/providers/index.js`);
 const { default: agy } = await import(`${root}/providers/agy.js`);
@@ -1190,6 +1190,72 @@ test("Follow Space shows one unlabelled meter, for the focused space's machine",
   }
   const other = resourceModels(published(reading("studio", 1, 2, 3)), { focused: "arch" });
   assert.equal(metersOf(fleetBar(other, 2400, [], true)).length, 0, "another route's reading is not borrowed");
+});
+
+// The Local-only bar, drawn the way main.js draws it: the quota density is chosen first and the meter
+// gets only what that layout leaves.
+const plainBar = (resources, { width = 2400, numbers = [], showBars = true, name } = {}) => {
+  const model = buildBarModel(localStates, effectivePrefs(), NOW);
+  const room = width - 24 - sessionNumbersWidth(numbers);
+  const density = chooseDensity(model, room, showBars);
+  return drawBar({ model, numbers, density, meter: localMeter(model, resources, NOW, room, density, showBars, name) });
+};
+const hoverCardOf = (tree) => JSON.stringify(stub.findById(tree, "ul-panel"));
+
+test("with no remote, a current reading for this computer is one unlabelled meter at the left", () => {
+  const tree = plainBar(bothRead, { numbers: session });
+  const pills = pillsOf(tree);
+  assert.deepEqual(pills.map((pill) => pill.id), ["ul-resources-0"]);
+  assert.equal(machineLabel(pills[0]), null);
+  assert.match(pillTexts(pills[0]), /12%.*61%.*27%/);
+  assert.ok(called(pills[0], "tooltip")[0].startsWith("Local · CPU "));
+  assert.match(called(pills[0], "tooltip")[0], /RAM 61% · Disk 27%$/);
+  const [left, right] = [stub.findById(tree, "ul-left"), stub.findById(tree, "ul-right")];
+  assert.deepEqual(left.kids, pills, "the meter is the left side");
+  assert.ok(called(left, "flex_1") && called(left, "overflow_hidden"));
+  assert.deepEqual(called(left, "min_w"), [0]);
+  assert.ok(called(right, "flex_none"));
+  assert.ok(stub.findById(right, "ul-panel"), "the quota side keeps its hover card");
+  assert.equal(framesOf(right, "ul-resources-").length, 0);
+  const named = pillsOf(plainBar(bothRead, { name: "studio" }));
+  assert.ok(called(named[0], "tooltip")[0].startsWith("studio · CPU "));
+});
+
+test("the plain bar's quota side is the same with or without this computer's reading", () => {
+  for (const showBars of [true, false]) {
+    for (const numbers of [[], session]) {
+      for (const width of [60, 200, 400, 800, 2400]) {
+        const before = plainBar(undefined, { width, numbers, showBars });
+        const after = plainBar(bothRead, { width, numbers, showBars });
+        assert.equal(hoverCardOf(after), hoverCardOf(before), `width ${width}`);
+      }
+    }
+  }
+});
+
+test("without a current reading for this computer the plain bar is drawn exactly as today", () => {
+  const drawn = (resources, fields) => JSON.stringify(plainBar(resources, fields));
+  for (const record of [undefined, null, "text", { ...bothRead, version: 2 },
+    published(reading("arch", 1, 2, 3)),
+    published(reading(null, 1, 2, 3, NOW - 61)),
+    published(reading(null, null, null, null))]) {
+    for (const showBars of [true, false]) {
+      for (const numbers of [[], session]) {
+        for (const width of [60, 120, 240, 400, 800, 2400]) {
+          const fields = { width, numbers, showBars };
+          assert.equal(drawn(record, fields), drawn(undefined, fields), `width ${width} ${JSON.stringify(record)}`);
+          assert.equal(pillsOf(plainBar(record, fields)).length, 0, `width ${width}`);
+        }
+      }
+    }
+  }
+});
+
+test("a plain bar too narrow for the meter shows no pill and keeps the quota density", () => {
+  const fields = { width: 120, numbers: session };
+  const narrow = plainBar(bothRead, fields);
+  assert.equal(pillsOf(narrow).length, 0);
+  assert.equal(JSON.stringify(narrow), JSON.stringify(plainBar(undefined, fields)));
 });
 
 const namedModels = (localName, label, resources = bothRead) => {
