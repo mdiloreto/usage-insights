@@ -20,12 +20,17 @@ The `usage-limits` bottom bar SHALL keep the native Local provider icons, config
 
 ### Requirement: Leave the Local-only bar unchanged
 
-When there are no registered remotes, the bar and native tooltips SHALL remain exactly as in the native Local-only experience, with no new Local label, mode control, empty Remote group or detail control. Registered but unconfigured remotes MAY still be listed in details with a safe reason.
+When there are no registered remotes, the bar and native tooltips SHALL remain exactly as in the native Local-only experience, with no new Local label, mode control, empty Remote group or detail control. Registered but unconfigured remotes MAY still be listed in details with a safe reason. The one exception is this computer's resource meter: when `fleet-resources` publishes a current reading for this computer, the bar SHALL show that single unlabelled resource meter at its left margin, taking only the width the quotas leave so it never changes the quota layout; with no current reading the bar SHALL be unchanged.
 
 #### Scenario: Use the bar with no registered remotes
 
-- **WHEN** Herdr has zero registered remotes
+- **WHEN** Herdr has zero registered remotes and no current resource reading for this computer
 - **THEN** the original Local-only bar and native tooltips are unchanged, with neither a new Local label nor Remote controls
+
+#### Scenario: Show this computer's resource meter with no registered remotes
+
+- **WHEN** Herdr has zero registered remotes and `fleet-resources` publishes a current reading for this computer
+- **THEN** the bar shows that one unlabelled resource meter at its left margin, with no Local label or Remote controls, and the quota side keeps the layout it has without the reading
 
 ### Requirement: Offer Follow Space and Local + Remote modes
 
