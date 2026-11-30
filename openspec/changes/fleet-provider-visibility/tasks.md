@@ -31,6 +31,7 @@
 - [x] 4.3 Verify narrow and zoomed layouts compact from meters to labeled percentages to one labeled window per provider and machine to named controls, with no unlabeled percentage and both Local + Remote groups identifiable. Keep the same order for Follow Space's single group.
 - [x] 4.4 Preserve native Local behavior and focus separation, remove any fleet maximum badge, and confirm the normal layout is untouched. Test native Local settings, filters, density, refresh and local/remote focus transitions against the pinned baseline.
 - [ ] 4.5 Exercise the bar in a disposable app home using fixture data only: wide/narrow at actual zoom, click details, both modes, chooser/no-substitution, optional Fable, targeted refresh, focus changes, and Insights with no routine coverage card. Capture the result before updating the Mac canary; obtain human review before promoting it.
+- [x] 4.6 Show this computer's resource meter on the Local-only bar, at its left margin, while `fleet-resources` has a current local reading, in the width the quotas leave. Verify the quota side is the same with and without the reading, and the bar is unchanged with no current reading.
 
 ## 5. Mac canary and manual provider Settings verification
 
