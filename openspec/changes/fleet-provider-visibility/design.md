@@ -31,7 +31,7 @@ The bar is a companion inside the existing native `usage-limits` surface, not a 
 - **Follow Space (default, matching the canary):** show only the current space's machine. A local space shows this computer; a remote space shows that remote. Do not add Local + Remote automatically.
 - **Local + Remote:** show this computer plus one explicitly selected remote. When more than one remote is available, offer a chooser. Keep the selected remote named when it is unavailable or non-enrolled; never substitute another remote, a local reading, or a fleet value.
 
-With zero registered remotes, leave the original Local-only bar and native tooltips exactly unchanged: no new Local label, mode control, empty Remote group or detail control. Registered but unconfigured remotes can still be listed in the detail surface with a reason.
+With zero registered remotes, leave the original Local-only bar and native tooltips exactly unchanged: no new Local label, mode control, empty Remote group or detail control. The one addition is this computer's resource meter at the left margin, drawn only while `fleet-resources` has a current local reading and only in the width the quotas leave. Registered but unconfigured remotes can still be listed in the detail surface with a reason.
 
 Clicking the detail control always opens full details for every connected remote and this computer. The surface shows native provider icons, original meters and tooltips, provider/window labels, source, age, reset/pace when available, the optional-window setting including Fable only when a verified Fable reading exists, and a refresh control named for the machine and provider. A selected unavailable or registered non-enrolled machine remains visible with its safe reason. Details do not move or relabel account readings.
 
@@ -114,7 +114,7 @@ Token history · All · chart by machine (This Computer + mateod-arch) · heatma
 1. Update the existing isolated Mac canary only. Preserve the normal layout, existing Insights store, Linux configuration and grant.
 2. Establish the parity baseline and verify transport, helper and shared-state assumptions in a disposable/stub home before migration.
 3. Before updating the canary, verify the native bar and details against fixture data. Back up the active personal layout and relevant mods, stage both candidate mods in a disposable app home, and preserve the Local mod, preferences and existing Linux enrollment. Test real Mac-to-Linux reads and a second host or controlled fixture.
-4. Validate in stages: Local-only behavior unchanged; Follow Space default; Local + Remote selection and no substitution; click details for every connected machine; optional Fable window; named refresh; plan/credit/spend separation and dated unavailability; per-host Insights chart; no routine coverage card; local-only export; no GitHub writes.
+4. Validate in stages: Local-only behavior unchanged apart from the local resource meter; Follow Space default; Local + Remote selection and no substitution; click details for every connected machine; optional Fable window; named refresh; plan/credit/spend separation and dated unavailability; per-host Insights chart; no routine coverage card; local-only export; no GitHub writes.
 5. Roll back by restoring the saved canary layout and mods. Leave the live Linux enrollment and scheduling unchanged; exercise enrollment disablement separately in a disposable fixture. The local bar and existing Insights token collector/history remain intact. Do not promote unverified providers or platforms.
 
 ## Open Questions

@@ -187,7 +187,7 @@ export function fleetBar({ groups, resources }, width, numbers, showBars) {
 }
 
 // The Local-only bar's one meter: this computer's current reading, in the width the quota side leaves
-// over, so a reading never changes that layout. Same width rules as withMeters.
+// over, so a reading never changes that layout. Same density steps as withMeters.
 export function localMeter(model, resources, now, room, density, showBars, name = "Local") {
   const segments = resourcePills(resources, now).get(null);
   if (!segments) return null;
