@@ -24,7 +24,7 @@ function fixture(t) {
     OMARCHY_PATH: omarchy, TMPDIR: home };
   return { home, state, usage, control, omarchy, env };
 }
-const CACHED_STATS_SIGNATURES = { codex: "max_age", agy: "root,max_age" };
+const CACHED_STATS_SIGNATURES = { codex: "max_age" };
 function collector(x, id, body, payload = false) {
   const file = path.join(x.omarchy, "bin", `omarchy-agent-usage-${id}`);
   if (id === "claude") {
@@ -96,7 +96,7 @@ def cached_local_stats(${CACHED_STATS_SIGNATURES[id]}):
     (Path(os.environ['HOME'])/'history-touched').write_text('must not scan')
     raise RuntimeError('history scan must be bypassed')
 def main():
-    stats=cached_local_stats(${id === "agy" ? "Path(os.environ['HOME'])," : ""}900)
+    stats=cached_local_stats(900)
     assert stats == {'hasLocalStats': False}
     with (Path(os.environ['HOME'])/'calls').open('a') as calls:
         calls.write('${id} '+' '.join(sys.argv[1:])+'\\n')
@@ -815,53 +815,62 @@ test("success spacing is 150 s for Claude and 60 s for other providers", (t) => 
   assert.ok(Math.abs(next("copilot") - 60) < 10, String(next("copilot")));
 });
 
-test("agy runs through the quota-only adapter and never scans local history", (t) => {
+// The installed bundle's script is the real one; agy is always a fake or a path that does not exist.
+const AGY_SCRIPT = fileURLToPath(new URL("../mods/usage-limits-fleet-canary/helpers/agy-usage.sh", import.meta.url));
+function agyHost(x, body) {
+  const script = path.join(x.home, ".local/lib/herdr-quota-v1/mods/usage-limits-fleet-canary/helpers/agy-usage.sh");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.copyFileSync(AGY_SCRIPT, script);
+  const bin = path.join(x.home, "fake-agy");
+  if (body !== null) fs.writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "agy $*" >> "$HOME/calls"\n${body}\n`, { mode: 0o755 });
+  x.env.HERDR_USAGE_AGY_BIN = bin;
+  return script;
+}
+const agyReport = fs.readFileSync(new URL("./fixtures/agy/usage.json", import.meta.url), "utf8").trim();
+const agyOk = `case $1 in --version) echo 1.5.20 ;; *) cat <<'EOF'\n${agyReport}\nEOF\n;; esac`;
+
+test("agy refresh runs the shared script, which asks agy once and paces itself", (t) => {
   const x = fixture(t);
-  collector(x, "agy", live(record("agy")));
+  agyHost(x, agyOk);
   const r = run(x, ["agy"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(calls(x), "agy --limits-only\n");
-  assert.equal(saved(x, "agy").limitsStale, false);
-  assert.equal(saved(x, "agy").hasLocalStats, false);
-  assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false);
-  assert.equal(fs.existsSync(path.join(x.home, "cli-fallback")), false);
+  assert.match(r.stdout, /agy: ok/);
+  assert.equal(calls(x), "agy --version\nagy -p /usage --output-format json\n");
+  assert.equal(run(x, ["agy"]).status, 0);
+  assert.equal(calls(x).split("\n").length, 3, "the second pass is not due");
+  assert.equal(fs.existsSync(path.join(x.usage, "agy.json")), false);
+  assert.equal(fs.existsSync(path.join(x.control, "agy.state")), false);
 });
 
-// Google omits the Gemini quota group unless the client names a recent agy CLI.
-for (const [name, id, own, sent] of [
-  ["the bare agy client name is replaced by a versioned CLI name", "agy", "antigravity", /^antigravity\/cli\/1\.5\.18 8$/],
-  ["an agy collector that names a client itself is left alone", "agy", "antigravity/cli/9.9.9", /^antigravity\/cli\/9\.9\.9 8$/],
-  ["codex quota requests keep the collector client name", "codex", "antigravity", /^antigravity 8$/],
-]) {
-  test(name, (t) => {
-    const x = fixture(t);
-    collector(x, id, live(record(id)));
-    const file = path.join(x.omarchy, "bin", `omarchy-agent-usage-${id}`);
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("def main():", `import urllib.request
-def open_json(request, timeout=10):
-    if isinstance(request, str):
-        return request
-    (Path(os.environ['HOME'])/'sent').write_text(f"{request.get_header('User-agent')} {timeout}")
-    return 'answer'
-def main():
-    assert open_json(urllib.request.Request('https://quota.invalid', headers={'User-Agent': '${own}'}), timeout=8) == 'answer'
-    # Anything but a request object passes through untouched.
-    assert open_json('https://quota.invalid') == 'https://quota.invalid'
-    assert open_json(request='https://quota.invalid') == 'https://quota.invalid'`));
-    const r = run(x, [id]);
-    assert.equal(r.status, 0, r.stdout + r.stderr);
-    assert.match(fs.readFileSync(path.join(x.home, "sent"), "utf8"), sent);
-  });
-}
+test("agy refresh: not installed is success, a failed run or a missing script is not", (t) => {
+  const x = fixture(t);
+  assert.equal(fs.existsSync(agyHost(x, null)), true);
+  const r = run(x, ["agy"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /agy: not installed/);
+  const failing = fixture(t);
+  agyHost(failing, "echo broken >&2\nexit 1");
+  const f = run(failing, ["agy"]);
+  assert.equal(f.status, 1);
+  assert.match(f.stdout, /agy: failed/);
+  const signedOut = fixture(t);
+  agyHost(signedOut, "case $1 in --version) echo 1.5.20; exit 0 ;; esac\necho 'please sign in' >&2\nexit 1");
+  assert.match(run(signedOut, ["agy"]).stdout, /agy: signed-out/);
+  assert.equal(run(signedOut, ["agy"]).status, 1);
+  const missing = fixture(t);
+  const m = run(missing, ["agy"]);
+  assert.equal(m.status, 1);
+  assert.match(m.stdout, /agy: usage script missing/);
+});
 
-for (const [id, otherId] of [["codex", "agy"], ["agy", "codex"]]) {
+for (const [id, otherId, otherSignature] of [["codex", "agy", "root,max_age"]]) {
   test(`unsupported ${id} private interface fails closed without scanning or CLI fallback`, (t) => {
     const definition = `def cached_local_stats(${CACHED_STATS_SIGNATURES[id]}):`;
     const mutations = [
       source => source.replace(`AGENT_ID='${id}'`, `AGENT_ID='${otherId}'`),
       source => source.replace("def main():", "def main(required):"),
       source => source.replace(definition, "def cached_local_stats():"),
-      source => source.replace(definition, `def cached_local_stats(${CACHED_STATS_SIGNATURES[otherId]}):`),
+      source => source.replace(definition, `def cached_local_stats(${otherSignature}):`),
       source => source + "\ncached_local_stats = None\n",
       source => source + "\nmain = None\n",
       source => source.replace("stats=cached_local_stats(", "stats=dict(").replace("assert stats == {'hasLocalStats': False}", "stats={}"),

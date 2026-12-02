@@ -1358,11 +1358,10 @@ if (${advance}) {
   };
 }
 
-test("Copilot and Antigravity are served from the host record alone, through the launcher too", async (t) => {
+test("Copilot is served from the host record alone, through the launcher too", async (t) => {
   const f = await fixture(t);
   assert.equal((await f.quota("read", "copilot")).status, "unavailable");
   await record(f, "copilot");
-  await record(f, "agy");
   const copilot = await f.quota("read", "copilot", true);
   assert.equal(copilot.status, "fresh");
   assert.equal(copilot.reading.source, "host");
@@ -1370,27 +1369,87 @@ test("Copilot and Antigravity are served from the host record alone, through the
   assert.equal(copilot.reading.plan, "enterprise");
   assert.deepEqual(copilot.reading.windows.map((w) => [w.id, w.percent, w.durationSec]), [["monthly", 100, null]]);
   assert.equal(copilot.retryAt - copilot.attemptedAt, 60);
-  const agy = await f.quota("read", "agy");
-  assert.equal(agy.status, "fresh");
-  assert.deepEqual(agy.reading.windows.map((w) => [w.id, w.percent, w.resetsAt]), [["session", 0, null], ["weekly_all", 0, null]]);
   await noCliCalls(f);
-  const parsed = parseQuotaReply({ code: 0, stdout: JSON.stringify(agy) },
-    { provider: "agy", binding: f.binding, now: now(), sentAt: now() - 5 });
-  assert.equal(parsed.data.reading.source, "host");
 });
 
-test("stale host records are dated and a record past the history bound gives no reading", async (t) => {
+const AGY_REPORT = fileURLToPath(new URL("./fixtures/agy/usage.json", import.meta.url));
+
+// The state the shared script saves, with an agy on PATH that would leave a mark if it ever ran.
+async function agyHost(f) {
+  await symlink("/usr/bin/cat", path.join(f.bin, "cat"));
+  await writeFile(path.join(f.bin, "agy"), `#!/bin/sh\n: >"$HOME/agy-ran"\n`, { mode: 0o700 });
+  const report = JSON.parse(await readFile(AGY_REPORT, "utf8"));
+  report.command.data.groups[0].buckets[0].reset_time = new Date((now() + HOUR) * 1_000).toISOString();
+  const dir = path.join(f.home, ".local/state/herdr-agy-usage");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  return async ({ age = 30, outcome = "ok", value = report } = {}) => {
+    const at = value === null ? 0 : now() - age;
+    await writeFile(path.join(dir, "state"), `${now() - age} 0 ${outcome} ${at}\n${value ? `${JSON.stringify(value)}\n` : ""}`,
+      { mode: 0o600 });
+  };
+}
+
+test("Antigravity is served from the shared script's saved state, in the checkout and the installed bundle", async (t) => {
   const f = await fixture(t);
-  await record(f, "agy", { name: "agy-old", age: 5 * 86_400, resets: false });
-  const dated = await f.quota("read", "agy");
+  const saved = await agyHost(f);
+  assert.equal((await f.quota("read", "agy")).status, "unavailable");
+  await saved();
+  for (const viaLauncher of [false, true]) {
+    const agy = await f.quota("read", "agy", viaLauncher);
+    assert.equal(agy.status, "fresh");
+    assert.equal(agy.reading.source, "host");
+    assert.equal(agy.reading.account, null);
+    assert.equal(agy.reading.plan, null);
+    assert.deepEqual(agy.reading.windows.map((w) => [w.id, w.percent]),
+      [["weekly_all", 48], ["3p_session", 0], ["3p_weekly", 0]]);
+    assert.equal(agy.retryAt - agy.attemptedAt, 60);
+    const parsed = parseQuotaReply({ code: 0, stdout: JSON.stringify(agy) },
+      { provider: "agy", binding: f.binding, now: now(), sentAt: now() - 5 });
+    assert.deepEqual(parsed.data.reading.windows.map((w) => w.short), ["wk", "C+G 5h", "C+G wk"]);
+  }
+  await noCliCalls(f);
+  await assert.rejects(access(path.join(f.home, "agy-ran")), { code: "ENOENT" });
+});
+
+test("a refresh of Antigravity never runs agy or the host refresh, and dates or explains what is saved", async (t) => {
+  const f = await fixture(t);
+  const saved = await agyHost(f);
+  const log = await installRefresh(f);
+  await saved({ age: 5 * 86_400, outcome: "failed" });
+  const dated = await f.quota("refresh", "agy");
   assert.equal(dated.status, "stale");
-  assert.equal(dated.reading.source, "host");
+  assert.equal(dated.retryAt - dated.attemptedAt, 60);
   assert.ok(Math.abs(dated.reading.observedAt - (now() - 5 * 86_400)) <= 2);
   const viewer = parseQuotaReply({ code: 0, stdout: JSON.stringify(dated) },
     { provider: "agy", binding: f.binding, now: now(), sentAt: now() - 5 });
   assert.equal(projectReading(viewer.data.reading, now(), true).current, null);
-  await record(f, "agy", { name: "agy-old", age: 15 * 86_400, resets: false });
-  const expired = await f.quota("read", "agy");
+  for (const [state, status] of [[{ age: 15 * 86_400 }, "unavailable"], [{ outcome: "signed-out", value: null }, "auth-expired"],
+    [{ outcome: "unsupported", value: null }, "unsupported"], [{ outcome: "failed", value: null }, "unavailable"],
+    [{ value: { status: "SUCCESS" } }, "malformed"]]) {
+    await saved(state);
+    const got = await f.quota("refresh", "agy");
+    assert.deepEqual([got.status, got.reading], [status, null], JSON.stringify(state));
+  }
+  await rm(path.join(f.home, ".local/state/herdr-agy-usage/state"));
+  await symlink(path.join(f.home, "elsewhere"), path.join(f.home, ".local/state/herdr-agy-usage/state"));
+  assert.equal((await f.quota("refresh", "agy")).status, "unavailable");
+  assert.deepEqual(await log(), []);
+  await assert.rejects(access(path.join(f.state, "agy.host.json")), { code: "ENOENT" });
+  await assert.rejects(access(path.join(f.home, "agy-ran")), { code: "ENOENT" });
+});
+
+test("stale host records are dated and a record past the history bound gives no reading", async (t) => {
+  const f = await fixture(t);
+  await record(f, "copilot", { age: 5 * 86_400 });
+  const dated = await f.quota("read", "copilot");
+  assert.equal(dated.status, "stale");
+  assert.equal(dated.reading.source, "host");
+  assert.ok(Math.abs(dated.reading.observedAt - (now() - 5 * 86_400)) <= 2);
+  const viewer = parseQuotaReply({ code: 0, stdout: JSON.stringify(dated) },
+    { provider: "copilot", binding: f.binding, now: now(), sentAt: now() - 5 });
+  assert.equal(projectReading(viewer.data.reading, now(), true).current, null);
+  await record(f, "copilot", { age: 15 * 86_400 });
+  const expired = await f.quota("read", "copilot");
   assert.equal(expired.status, "unavailable");
   assert.equal(expired.reading, null);
   await record(f, "codex", { name: "codex-stale", age: 600 });
@@ -1414,10 +1473,9 @@ test("an unsupported, malformed, linked, oversized or multi-account record is re
     assert.equal(got.reading, null);
   }
   const dir = path.join(f.home, ".local/state/omarchy/agents/usage");
-  await rm(path.join(dir, "agy.json"), { force: true });
   await writeFile(path.join(f.home, "elsewhere.json"), "{}");
-  await symlink(path.join(f.home, "elsewhere.json"), path.join(dir, "agy.json"));
-  assert.equal((await f.quota("read", "agy")).status, "malformed");
+  await symlink(path.join(f.home, "elsewhere.json"), path.join(dir, "copilot.json"));
+  assert.equal((await f.quota("read", "copilot")).status, "malformed");
   await rm(path.join(dir, "copilot.json"), { force: true });
   await writeFile(path.join(dir, "copilot.json"), `${JSON.stringify({ schemaVersion: 1, pad: "x".repeat(70_000) })}\n`, { mode: 0o600 });
   assert.equal((await f.quota("read", "copilot")).status, "malformed");
@@ -1533,14 +1591,14 @@ test("a read never runs the host refresh, and without a newer fetch refresh repo
 
 test("a missing or unsafe host refresh command is never run", async (t) => {
   const f = await fixture(t);
-  await record(f, "agy", { age: 600, edit: (v) => { v.limitsStale = true; } });
-  const missing = await f.quota("refresh", "agy");
+  await record(f, "copilot", { age: 600, edit: (v) => { v.limitsStale = true; } });
+  const missing = await f.quota("refresh", "copilot");
   assert.equal(missing.status, "stale");
   assert.equal(missing.retryAt - missing.attemptedAt, 30);
   const log = await installRefresh(f, { mode: 0o600 });
-  assert.equal((await f.quota("refresh", "agy")).status, "stale");
+  assert.equal((await f.quota("refresh", "copilot")).status, "stale");
   await chmod(path.join(f.home, ".local/bin/herdr-fleet-quota-refresh"), 0o777);
-  assert.equal((await f.quota("refresh", "agy")).status, "stale");
+  assert.equal((await f.quota("refresh", "copilot")).status, "stale");
   assert.deepEqual(await log(), []);
-  await assert.rejects(access(path.join(f.state, "agy.host.json")), { code: "ENOENT" });
+  await assert.rejects(access(path.join(f.state, "copilot.host.json")), { code: "ENOENT" });
 });

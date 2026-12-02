@@ -50,7 +50,7 @@ For each provider and host, the helper SHALL select exactly one source for a rea
 
 ### Requirement: Show remote Claude, Copilot and Antigravity like This Computer
 
-In a remote space, Follow Space SHALL show the providers the host has qualified, with the same native icons and window labels as This Computer. Claude SHALL show its 5h and weekly windows, and a Fable window only when the record reports one. Copilot SHALL show its monthly allowance as a plan window and SHALL keep a true 100% numeric. Antigravity SHALL show its session and weekly windows. A provider the host has not qualified SHALL stay unavailable.
+In a remote space, Follow Space SHALL show the providers the host has qualified, with the same native icons and window labels as This Computer. Claude SHALL show its 5h and weekly windows, and a Fable window only when the record reports one. Copilot SHALL show its monthly allowance as a plan window and SHALL keep a true 100% numeric. Antigravity SHALL show the session and weekly windows of the host's own `agy` report, and its Claude and GPT windows (`3p_session`, `3p_weekly`), labelled `C+G 5h` and `C+G wk`, when reported; its source SHALL be named `agy CLI`, not the Omarchy collector. A provider the host has not qualified SHALL stay unavailable.
 
 #### Scenario: Linux space shows Claude windows
 
@@ -64,8 +64,8 @@ In a remote space, Follow Space SHALL show the providers the host has qualified,
 
 #### Scenario: Show Antigravity session and weekly
 
-- **WHEN** the Antigravity record is fresh with Session and Weekly windows
-- **THEN** details show both under the Antigravity icon and label for that machine, and a refresh control named for the machine and provider
+- **WHEN** the host's saved `agy` report is current with session and weekly windows
+- **THEN** details show both, source `agy CLI`, under the Antigravity icon and label for that machine, and a refresh control named for the machine and provider
 
 #### Scenario: Match the Linux host's own records
 
@@ -88,16 +88,16 @@ The expanded details SHALL group quotas under one header per machine (This Compu
 
 ### Requirement: Date stale host-native readings
 
-The observation time of a host-native reading SHALL be the record's `limitsFetchedAt`, not the record's file time, `updatedAt` or the read time. A record with `limitsStale` true SHALL be shown only as dated history. A window whose reset time has passed with no newer fetch SHALL show expired or waiting for a fresh window, never 0%.
+The observation time of a host-native reading SHALL be the record's `limitsFetchedAt` (for Antigravity, the time its saved `agy` report was read), not the record's file time, `updatedAt` or the read time. A record with `limitsStale` true SHALL be shown only as dated history. A window whose reset time has passed with no newer fetch SHALL show expired or waiting for a fresh window, never 0%.
 
 #### Scenario: Show an old Antigravity record
 
-- **WHEN** the Antigravity record has resets in the past and zeros for Session and Weekly, and a `limitsFetchedAt` within the shared 14-day history bound
+- **WHEN** every window of the saved `agy` report has reset, or the report is 15 minutes old or more, and it was observed within the shared 14-day history bound
 - **THEN** the provider shows no current reading, details show the windows as expired dated history with their original age, and no current 0% is shown
 
 #### Scenario: Drop a record past the history bound
 
-- **WHEN** the Antigravity record's `limitsFetchedAt` is 14 days old or older (for example 2026-11-11 read on 2026-11-26)
+- **WHEN** the saved `agy` report was observed 14 days ago or longer
 - **THEN** the provider shows unavailable with no windows, no age and no 0%
 
 #### Scenario: Show a record the collector marks stale
@@ -114,7 +114,7 @@ The observation time of a host-native reading SHALL be the record's `limitsFetch
 
 ### Requirement: Use the owning host's CLI authentication for quota only
 
-The helper SHALL use the owning host's existing sign-in, through that host's own CLI or its own host-native collector, and emit bounded, validated, sanitized results. It SHALL NOT move credentials to the viewer, trigger sign-in, change accounts or start model turns. Only providers with verified fixtures and a qualified source on that host SHALL be advertised for plan-window collection; Codex, Claude, GitHub Copilot and Antigravity are each qualifiable per host. An unqualified provider's plan windows SHALL remain unavailable, and an observed Frontier or spend record SHALL NOT qualify them.
+The helper SHALL use the owning host's existing sign-in, through that host's own CLI or its own host-native collector, and emit bounded, validated, sanitized results. It SHALL NOT move credentials to the viewer, trigger sign-in, change accounts or start model turns. Only providers with verified fixtures and a qualified source on that host SHALL be advertised for plan-window collection; Codex, Claude, GitHub Copilot and Antigravity are each qualifiable per host. Antigravity is qualified by the host's own `agy` (1.1.11 or newer) through one shared script that asks at most every 10 minutes and that the helper only reads, never runs; Omarchy's collector record SHALL NOT be a source for it. An unqualified provider's plan windows SHALL remain unavailable, and an observed Frontier or spend record SHALL NOT qualify them.
 
 #### Scenario: Run the enrolled Linux helper
 

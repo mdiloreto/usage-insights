@@ -41,9 +41,10 @@ function windowFor(provider, { kind, scope }, hasSession) {
     return null;
   }
   if (provider === "copilot") return kind === "monthly" ? ["monthly", null] : null;
+  if (provider !== "claude") return null;
   if (kind === "session") return ["session", 5 * HOUR];
   if (kind === "weekly") return ["weekly_all", WEEK];
-  return provider === "claude" && kind === "scoped" ? [`weekly_scoped:${scope}`, WEEK] : null;
+  return kind === "scoped" ? [`weekly_scoped:${scope}`, WEEK] : null;
 }
 
 // A 0-1 fraction becomes an integer percent that never reads 100 while capacity is left.

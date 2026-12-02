@@ -127,8 +127,8 @@ sys.argv = [sys.argv[1], '--limits-only']
 raise SystemExit(main())
 """
 
-# Same idea for Codex and Antigravity: their --limits-only still scans local
-# history once the cached scan expires, which can cost minutes and gigabytes.
+# Same idea for Codex: its --limits-only still scans local history once the
+# cached scan expires, which can cost minutes and gigabytes.
 # PROVIDER and ARITY (of cached_local_stats) are prepended per provider.
 CACHED_STATS_BOOTSTRAP = """
 import inspect
@@ -154,10 +154,6 @@ def no_history(*args, **kwargs):
     return {'hasLocalStats': False}
 
 scope['cached_local_stats'] = no_history
-# Google omits the Gemini quota group unless the client names a recent agy CLI, and Omarchy
-# sends only "antigravity". Delete this override once Omarchy's collector is fixed.
-if PROVIDER == 'agy' and 'open_json' in scope:
-    scope['open_json'] = lambda *args, _send=scope['open_json'], **options: (args and getattr(args[0], 'headers', {}).get('User-agent') == 'antigravity' and args[0].add_header('User-Agent', 'antigravity/cli/1.5.18')) or _send(*args, **options)
 sys.argv = [sys.argv[1], '--limits-only']
 raise SystemExit(main())
 """
@@ -168,8 +164,12 @@ DEFAULT_SUCCESS_INTERVAL = 60
 QUOTA_ONLY_BOOTSTRAPS = {
     "claude": CLAUDE_QUOTA_BOOTSTRAP,
     "codex": "PROVIDER, ARITY = 'codex', 1\n" + CACHED_STATS_BOOTSTRAP,
-    "agy": "PROVIDER, ARITY = 'agy', 2\n" + CACHED_STATS_BOOTSTRAP,
 }
+# Antigravity has no collector here: the quota helper's bundle carries the one
+# script that runs agy, and it keeps its own saved reading and backoff.
+AGY_SCRIPT = ".local/lib/herdr-quota-v1/mods/usage-limits-fleet-canary/helpers/agy-usage.sh"
+AGY_OUTCOMES = {"ok", "failed", "signed-out", "unsupported", "pending"}
+NOT_INSTALLED = 127
 
 
 def log(provider: str, message: str, stream: Any = None) -> None:
@@ -345,33 +345,60 @@ def merge(new: dict[str, Any], old: dict[str, Any], started_ms: int,
     return result, all_fresh
 
 
-def collect(executable: Path, environment: dict[str, str], provider: str) -> dict[str, Any]:
-    bootstrap = QUOTA_ONLY_BOOTSTRAPS.get(provider)
-    command = ([sys.executable, "-B", "-c", bootstrap, str(executable)]
-               if bootstrap else [str(executable), "--limits-only"])
+def run_group(command: list[str], environment: dict[str, str]) -> tuple[int, bytes]:
+    """Runs one command in its own process group, killed at TIMEOUT or on exit."""
     with tempfile.TemporaryFile() as output:
         process = subprocess.Popen(command, env=environment,
                                    stdin=subprocess.DEVNULL, stdout=output,
                                    stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             code = process.wait(timeout=TIMEOUT)
-            if code:
-                if bootstrap and code == 78:
-                    log(provider, "quota-only adapter unavailable or incompatible; no CLI fallback (exit 78)")
-                else:
-                    log(provider, f"collector failed (exit {code})")
-                raise ValueError("collector failure")
             output.seek(0)
-            record = decode(output.read(MAX_BYTES + 1))
-            if not valid_record(record, provider):
-                raise ValueError("wrong provider")
-            return record
+            return code, output.read(MAX_BYTES + 1)
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.wait()
+
+
+def collect(executable: Path, environment: dict[str, str], provider: str) -> dict[str, Any]:
+    bootstrap = QUOTA_ONLY_BOOTSTRAPS.get(provider)
+    command = ([sys.executable, "-B", "-c", bootstrap, str(executable)]
+               if bootstrap else [str(executable), "--limits-only"])
+    code, raw = run_group(command, environment)
+    if code:
+        if bootstrap and code == 78:
+            log(provider, "quota-only adapter unavailable or incompatible; no CLI fallback (exit 78)")
+        else:
+            log(provider, f"collector failed (exit {code})")
+        raise ValueError("collector failure")
+    record = decode(raw)
+    if not valid_record(record, provider):
+        raise ValueError("wrong provider")
+    return record
+
+
+def refresh_agy(environment: dict[str, str]) -> bool:
+    script = Path.home() / AGY_SCRIPT
+    try:
+        # Checked first: a shell may report a missing script as 127 too.
+        if not script.is_file():
+            log("agy", "usage script missing; install the quota helper")
+            return False
+        code, raw = run_group(["/bin/sh", str(script)], environment)
+        if code == NOT_INSTALLED:
+            log("agy", "not installed")
+            return True
+        outcome = decode(raw).get("outcome") if code == 0 else None
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        outcome = None
+    if not isinstance(outcome, str) or outcome not in AGY_OUTCOMES:
+        log("agy", "usage script failed or timed out")
+        return False
+    log("agy", outcome)
+    return outcome in ("ok", "pending")
 
 
 def refresh(provider: str, usage: Path, control: Path, environment: dict[str, str]) -> bool:
@@ -484,7 +511,8 @@ def main() -> int:
             except BlockingIOError:
                 log("lock", "another refresh is running; skipping")
                 return 0
-            results = [refresh(p, usage, control, environment) for p in dict.fromkeys(providers)]
+            results = [refresh_agy(environment) if p == "agy" else refresh(p, usage, control, environment)
+                       for p in dict.fromkeys(providers)]
             return 0 if all(results) else 1
     except (OSError, ValueError):
         log("state", "state directory or lock unavailable")

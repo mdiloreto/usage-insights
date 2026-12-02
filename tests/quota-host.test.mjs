@@ -42,13 +42,9 @@ test("Copilot maps its monthly allowance and an exact 1.0 is 100", async () => {
     [["monthly", "mo", "Monthly", 100, null]]);
 });
 
-test("Antigravity treats an empty resetsAt as no reset and a fresh 0.0 as a real 0", async () => {
-  const text = await load("agy");
-  const { reading, current } = parseHostRecord("agy", text, observed(text) + 5);
-  assert.equal(current, true);
-  assert.equal(reading.plan, "pro");
-  assert.deepEqual(reading.windows.map((w) => [w.id, w.percent, w.resetsAt]),
-    [["session", 0, null], ["weekly_all", 0, null]]);
+test("an Omarchy record is not a source for Antigravity", async () => {
+  const text = JSON.stringify({ ...JSON.parse(await load("claude")), id: "agy" });
+  assert.deepEqual(parseHostRecord("agy", text, observed(text) + 5), { status: "unsupported", reading: null, current: false });
 });
 
 test("Codex maps a weekly-only record to the primary window", async () => {
@@ -61,13 +57,13 @@ test("Codex maps a weekly-only record to the primary window", async () => {
 test("stale records are dated history and never a current reading", async () => {
   const codex = await load("codex-stale");
   assert.equal(parseHostRecord("codex", codex, observed(codex) + 60).current, false);
-  const old = await load("agy-old");
-  const fiveDays = parseHostRecord("agy", old, observed(old) + 5 * DAY);
+  const old = await load("claude");
+  const fiveDays = parseHostRecord("claude", old, observed(old) + 5 * DAY);
   assert.equal(fiveDays.status, "ok");
   assert.equal(fiveDays.current, false);
   assert.equal(fiveDays.reading.observedAt, observed(old));
-  // The 2026-11-11 record is older than the 14-day history bound on 2026-11-26.
-  assert.deepEqual(parseHostRecord("agy", old, observed(old) + 15 * DAY), { status: "unavailable", reading: null, current: false });
+  // A record older than the 14-day history bound is not served at all.
+  assert.deepEqual(parseHostRecord("claude", old, observed(old) + 15 * DAY), { status: "unavailable", reading: null, current: false });
   const notReady = JSON.stringify({ ...JSON.parse(await load("claude")), ready: false });
   assert.equal(parseHostRecord("claude", notReady, observed(notReady) + 5).current, false);
   const fresh = await load("claude");
@@ -152,8 +148,6 @@ test("an unknown plan label becomes no plan", async () => {
   const plan = (tierLabel, id = "claude", file = base) => parseHostRecord(id, JSON.stringify({ ...file, id, tierLabel }),
     observed(JSON.stringify(base)) + 5).reading.plan;
   assert.deepEqual(["Max 5x", "max 20x", "Pro", "Mystery tier", 7].map((t) => plan(t)), ["max", "max", "pro", null, null]);
-  const agy = JSON.parse(await load("agy"));
-  assert.equal(plan("Ultra", "agy", agy), "ultra");
   const copilot = JSON.parse(await load("copilot"));
   assert.deepEqual(["Pro+", "Business", "Enterprise"].map((t) => plan(t, "copilot", copilot)), ["pro+", "business", "enterprise"]);
   assert.equal(plan("Pro 100", "codex", JSON.parse(await load("codex-stale"))), "pro");
@@ -177,8 +171,8 @@ test("the record file is read only when it is a safe, bounded regular file", asy
   await symlink("copilot.real", path.join(dir, "copilot.json"));
   assert.equal((await readHostRecord("copilot", now, dir)).status, "malformed");
 
-  await writeFile(path.join(dir, "agy.json"), `${JSON.stringify({ schemaVersion: 1, id: "agy", pad: "x".repeat(70 * 1_024) })}\n`);
-  assert.equal((await readHostRecord("agy", now, dir)).status, "malformed");
+  await writeFile(path.join(dir, "claude.json"), `${JSON.stringify({ schemaVersion: 1, id: "claude", pad: "x".repeat(70 * 1_024) })}\n`);
+  assert.equal((await readHostRecord("claude", now, dir)).status, "malformed");
 
   await writeFile(path.join(dir, "codex.json"), await load("codex-stale"));
   await chmod(path.join(dir, "codex.json"), 0o666);
