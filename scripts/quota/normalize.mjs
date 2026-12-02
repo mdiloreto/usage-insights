@@ -70,7 +70,10 @@ function labels(provider, id, durationSec) {
   if (provider === "copilot") return id === "monthly" && durationSec === null ? ["mo", "Monthly"] : null;
   if (id === "session" && durationSec === 5 * HOUR) return ["5h", "5-hour"];
   if (id === "weekly_all" && durationSec === WEEK) return ["wk", "Weekly"];
-  if (provider === "agy") return null;
+  if (provider === "agy") {
+    if (id === "3p_session" && durationSec === 5 * HOUR) return ["C+G 5h", "Claude and GPT · 5-hour"];
+    return id === "3p_weekly" && durationSec === WEEK ? ["C+G wk", "Claude and GPT · Weekly"] : null;
+  }
   if (id === "frontier_credit" && durationSec === null) return ["Frontier credit", "Frontier credit"];
   if (id === "monthly_spend_limit" && durationSec === null) return ["Monthly usage credits", "Monthly usage credits"];
   if (id.startsWith("weekly_scoped:") && durationSec === WEEK) {

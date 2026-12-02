@@ -4,6 +4,7 @@ import { lstat, mkdir, open, readdir } from "node:fs/promises";
 import path from "node:path";
 import { atomicWriteJson, isLockBusyError, withStoreLock } from "../../mods/insights/core/util.mjs";
 import { epoch, HISTORY, object, STALE, validReading, WIRE_VERSION } from "./normalize.mjs";
+import { readAgyState } from "./agy.mjs";
 import { readHostRecord, refreshExecutable, runRefresh } from "./host.mjs";
 import { probe } from "./providers.mjs";
 import { cliContext, ProbeError } from "./runtime.mjs";
@@ -246,12 +247,14 @@ const hostRetryTime = (state) => state.attemptedAt + Math.max(REFRESH, state.fai
 
 async function hostQuota({ file, provider, grant, operation, context, response }) {
   const stateFile = file.replace(/\.json$/, ".host.json");
-  let record = await readHostRecord(provider, nowSec());
+  const agy = provider === "agy";
+  let record = agy ? await readAgyState(nowSec(), context) : await readHostRecord(provider, nowSec());
   if (record.status !== "ok") return response(record.status);
   let attemptedAt = nowSec();
   let retryAt = attemptedAt + HOST_READ_GAP;
   let fresh = record.current && attemptedAt - record.reading.observedAt < HOST_FRESH;
-  if (operation === "refresh" && !fresh) {
+  // agy's script paces its own runs, and one can outlast what the viewer waits.
+  if (operation === "refresh" && !fresh && !agy) {
     const state = await readHostState(stateFile, provider, grant);
     const executable = await refreshExecutable();
     if (state && attemptedAt < hostRetryTime(state)) {

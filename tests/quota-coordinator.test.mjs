@@ -736,7 +736,19 @@ test("a viewer and a helper on different wire versions fail closed in both direc
   assert.deepEqual(Object.keys(f.shared.get(OWNER_KEY)).sort(), ["revision", "version"]);
 });
 
-test("a remote host reading projects as an Omarchy collector reading for every provider", async () => {
+test("the Claude and GPT windows are accepted for Antigravity alone, with their own labels", () => {
+  const windows = [win("3p_session", 3, 18_000, null), win("3p_weekly", 9, 604_800, T0 + 600)];
+  const parse = (provider, list) => parseQuotaReply(reply({ ...hostReport(T0, provider),
+    reading: { ...hostReport(T0, provider).reading, windows: list } }), { provider, binding: BINDING, now: T0, sentAt: T0 });
+  assert.deepEqual(parse("agy", windows).data.reading.windows.map((w) => [w.id, w.short, w.long, w.kind]),
+    [["3p_session", "C+G 5h", "Claude and GPT · 5-hour", "plan"],
+      ["3p_weekly", "C+G wk", "Claude and GPT · Weekly", "plan"]]);
+  for (const provider of ["claude", "copilot"]) assert.equal(parse(provider, windows).reason, "malformed", provider);
+  for (const wrong of [win("3p_session", 1, 604_800, null), win("3p_weekly", 1, 18_000, null),
+    win("3p_monthly", 1, 604_800, null)]) assert.equal(parse("agy", [wrong]).reason, "malformed", wrong.id);
+});
+
+test("a remote host reading names its source: agy CLI for Antigravity, Omarchy collector for the rest", async () => {
   const f = fixture();
   f.enrollment = [grant("linux", A, GENERATION, ["claude", "copilot", "agy"])];
   const copy = f.copy();
@@ -746,7 +758,7 @@ test("a remote host reading projects as an Omarchy collector reading for every p
   const linux = hosts.find((host) => host.name === "linux");
   assert.deepEqual(linux.providers.map((p) => [p.provider, p.status, p.source]),
     [["codex", "unavailable", null], ["claude", "current", "Omarchy collector"],
-      ["copilot", "current", "Omarchy collector"], ["agy", "current", "Omarchy collector"]]);
+      ["copilot", "current", "Omarchy collector"], ["agy", "current", "agy CLI"]]);
   assert.equal(copy.snapshot().remotes[0].providers.every(({ refreshable }) => typeof refreshable === "boolean"), true);
   // The local list stays Codex and Claude: Copilot and Antigravity have no local collector here.
   assert.deepEqual(copy.snapshot().local.map((p) => p.provider), ["codex", "claude"]);

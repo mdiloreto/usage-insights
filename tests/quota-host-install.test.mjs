@@ -20,8 +20,9 @@ const test = process.platform === "linux" ? nodeTest : nodeTest.skip;
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const SERVICE = "herdr-fleet-quota-refresh.service";
 const TIMER = "herdr-fleet-quota-refresh.timer";
-const CODE = ["frontier", "grant", "host", "main", "normalize", "providers", "runtime", "state"]
-  .map((name) => `scripts/quota/${name}.mjs`).concat("mods/insights/core/util.mjs");
+const CODE = ["agy", "frontier", "grant", "host", "main", "normalize", "providers", "runtime", "state"]
+  .map((name) => `scripts/quota/${name}.mjs`)
+  .concat("mods/insights/core/util.mjs", "mods/usage-limits-fleet-canary/helpers/agy-usage.sh");
 const SOURCES = [...CODE, "scripts/install-quota.sh", "scripts/quota/install.mjs",
   "scripts/quota/host-install.mjs", "scripts/quota/refresh.py",
   `scripts/quota/systemd/${SERVICE}`, `scripts/quota/systemd/${TIMER}`];
@@ -152,7 +153,8 @@ test("a fresh apply installs receiver, helper and units, enables the timer and c
     assert.equal(await readFile(path.join(f.bundle, file), "utf8"), await source(file));
     assert.equal(await mode(path.join(f.bundle, file)), 0o600);
   }
-  for (const dir of ["", "scripts", "scripts/quota", "mods", "mods/insights", "mods/insights/core"]) {
+  for (const dir of ["", "scripts", "scripts/quota", "mods", "mods/insights", "mods/insights/core",
+    "mods/usage-limits-fleet-canary", "mods/usage-limits-fleet-canary/helpers"]) {
     assert.equal(await mode(path.join(f.bundle, dir)), 0o700, dir);
   }
   assert.equal(await mode(f.files.lock), 0o600);

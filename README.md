@@ -124,9 +124,9 @@ beside the quotas allows, and nothing extra otherwise.
   The local server uses its own OpenCode Console sign-in to ask OpenCode for them,
   and the bar reads no credential. A stopped server or a signed-out Console shows
   as unavailable, and an OpenCode without that route shows as not installed.
-  It also reads, where present, Omarchy's saved Antigravity quota record on this
-  computer, a local file with no sign-in or network call. The dashboard only
-  shows what a bar has read.
+  It also asks this computer's own `agy` for Antigravity usage, at most every
+  10 minutes (see [Antigravity](#antigravity)). The dashboard only shows what a
+  bar has read.
 - **Another machine:** its providers are not asked until you install the quota
   helper there (Linux: `sh scripts/install-quota.sh`, or the
   [host command](#install-or-upgrade-a-linux-host), then
@@ -145,7 +145,9 @@ beside the quotas allows, and nothing extra otherwise.
   - Claude through `claude -p` `get_usage`, or `/usage` in a hidden terminal
     session if you set that up. It skips both while that machine's Omarchy
     collector record is current.
-  - Copilot and Antigravity only from the Omarchy collector's record.
+  - Copilot only from the Omarchy collector's record.
+  - Antigravity from the `agy` reading that machine's own script saved, never
+    by running `agy` for the viewer.
   - A manual refresh may also run `~/.local/bin/herdr-fleet-quota-refresh` on
     that machine, if present. That is the [refresh helper](#install-or-upgrade-a-linux-host),
     and it may contact the provider.
@@ -217,10 +219,11 @@ manager and Omarchy's collectors
 with each provider signed in on that host. Without linger the timer runs only
 while you have a session; the installer does not enable it.
 
-- Claude, Codex and Antigravity (`agy`) are collected through quota-only
-  adapters that skip the local history scan, and fail without a fallback if the
-  collector's interface no longer matches. Other ids run their collector with
-  `--limits-only`.
+- Claude and Codex are collected through quota-only adapters that skip the
+  local history scan, and fail without a fallback if the collector's interface
+  no longer matches. Antigravity (`agy`) runs no collector: it runs the
+  [shared script](#antigravity) from the installed quota helper, which keeps its
+  own pacing and state. Other ids run their collector with `--limits-only`.
 - Each collector gets 100 seconds. After a failure that provider waits 60
   seconds, doubling up to 900; after a success it waits 60, or 150 for Claude,
   however short the timer interval is.
@@ -232,6 +235,28 @@ while you have a session; the installer does not enable it.
 To stop it, run
 `systemctl --user disable --now herdr-fleet-quota-refresh.timer`; the next
 `host --apply` enables it again.
+
+#### Antigravity
+
+Antigravity quota comes from the machine's own `agy` (1.1.11 or newer), through
+`agy -p /usage --output-format json`, which starts no model turn. One script,
+`mods/usage-limits-fleet-canary/helpers/agy-usage.sh`, is the only code that runs
+`agy`, for the bar (Linux, macOS, and Windows with Git for Windows) and for the
+Linux helper's refresh timer (the quota helper itself only reads what the script
+saved, so a viewer never waits on `agy`). The Omarchy collector's record is no
+longer a source for Antigravity.
+
+- It asks `agy` at most every 10 minutes per machine. After failures it waits
+  10 minutes, doubling up to an hour; signed out and too-old `agy` wait an hour.
+- Each run starts in an empty directory with no input, display or browser, so an
+  `agy` that needs to sign in again cannot open a window. It never signs in for
+  you. An `agy` older than 1.1.11 is not asked at all.
+- Each run of `agy` writes its own log file; that is `agy`'s behavior, not this
+  project's.
+- The last report and retry state are kept in
+  `$XDG_STATE_HOME/herdr-agy-usage/` (default `~/.local/state`).
+- Upgrade the viewers before a Linux helper: older viewers reject the new
+  Claude-and-GPT window ids and show that machine's Antigravity as unavailable.
 
 ## Development
 
