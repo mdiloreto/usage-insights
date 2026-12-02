@@ -72,12 +72,12 @@ function Invoke-Capped($file, $arguments, $deadlineMs) {
 }
 
 function Find-Agy {
-  $found = Get-Command agy -ErrorAction SilentlyContinue | Select-Object -First 1
+  $found = Get-Command agy -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($found) { return $found.Source }
-  foreach ($candidate in @(
-      $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' }),
-      (Join-Path $HOME '.local\bin\agy.exe'))) {
-    if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
+  # The same fallback as helpers/agy-usage.sh, so this check and the bar find the same agy.
+  if ($env:LOCALAPPDATA) {
+    $candidate = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
   }
   return $null
 }
