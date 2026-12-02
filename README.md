@@ -258,6 +258,27 @@ longer a source for Antigravity.
 - Upgrade the viewers before a Linux helper: older viewers reject the new
   Claude-and-GPT window ids and show that machine's Antigravity as unavailable.
 
+##### Check Antigravity on Windows
+
+On the Windows machine whose Herdr window shows the bar, with Git for Windows
+installed, from a checkout:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\check-agy-quota.ps1 -Install
+```
+
+It prints `PASS <check>` or `FAIL <check>: <what to do>` for `agy-version`
+(1.1.11 or newer), `git-sh` (Git's `sh.exe`), `mod-installed` (the bar's mod
+and helper under `<app home>\mods`), `agy-signed-in` (the helper reports an
+`ok` outcome, with no browser) and `bar-reading` (the four windows, percents
+used, from a reading under 15 minutes old), and exits 1 if any failed. Without
+`-Install` it only checks; rerunning is safe. The app home is `-AppHome`, else
+`$env:HERDR_APP_HOME`, else `%USERPROFILE%\.config\herdr-app`, which is this
+repo's documented default and has not been confirmed on Windows. It never starts
+`agy` interactively and prints no token, but a native `agy.exe` that ignores
+`BROWSER` could still open a browser at a failed sign-in. After `FAIL
+agy-signed-in: sign in ...`, sign in once in a terminal and rerun.
+
 ## Development
 
 One native mod, `mods/insights`, provides both views. A pane whose content is
