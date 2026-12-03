@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import claude, { parse } from "../mods/usage-limits-fleet-canary/providers/claude.js";
+import { projectLocal } from "../mods/usage-limits-fleet-canary/fleet-quota/protocol.mjs";
 import { moneyDetail } from "../mods/usage-limits-fleet-canary/lib/format.js";
 import { cardModel, segmentView } from "../mods/usage-limits-fleet-canary/lib/view.js";
 import { effectivePrefs } from "../mods/usage-limits-fleet-canary/lib/prefs.js";
@@ -38,7 +39,7 @@ test("a budget-only login reads the credit and then the spend window", () => {
   assert.deepEqual(got.windows, [
     { id: "credit:frontier-model-credit", short: "cr", long: "Frontier model credit", percent: 13, resetsAt: RESET_EPOCH, durationSec: null,
       money: { currency: "USD", usedMinor: 12500, limitMinor: 100000, exponent: 2 } },
-    { id: "spend", short: "$", long: "Usage credits", percent: 25, resetsAt: null, durationSec: null,
+    { id: "spend", short: "usd", long: "Usage credits", percent: 25, resetsAt: null, durationSec: null,
       money: { currency: "USD", usedMinor: 2500, limitMinor: 10000, exponent: 2 } },
   ]);
 });
@@ -72,7 +73,7 @@ test("disabled spend, a zero limit and a locked credit are skipped", () => {
 
 test("credit ids are slugged and the first duplicate wins", () => {
   const got = parse(reply({ limits: [], promo_credits: [credit({ label: "A  B!" }), credit({ label: "a b!", used_dollars: 1 }), credit({ label: undefined })] }), NOW);
-  assert.deepEqual(got.windows.map((w) => [w.id, w.long]), [["credit:a-b-", "A  B!"], ["credit", "Credit"]]);
+  assert.deepEqual(got.windows.map((w) => [w.id, w.long]), [["credit:a-b", "A B"], ["credit", "Credit"]]);
   assert.equal(got.windows[0].money.usedMinor, 12500);
 });
 
@@ -94,4 +95,36 @@ test("a money window shows what was spent on the card and a percent on the bar",
 test("the money formatter groups thousands and names other currencies", () => {
   assert.equal(moneyDetail({ currency: "USD", usedMinor: 123450, limitMinor: 2000000, exponent: 2 }), "$1,234.50 / $20,000.00 spent");
   assert.equal(moneyDetail({ currency: "EUR", usedMinor: 123450, limitMinor: 2000000, exponent: 2 }), "1,234.50 EUR / 20,000.00 EUR spent");
+});
+
+const ready = (rl) => {
+  const report = parse(reply(rl), NOW);
+  const entry = projectLocal({ claude: { report, installed: true } }, NOW).find((e) => e.provider === "claude");
+  assert.equal(entry.status, "ready");
+  return entry.current.windows;
+};
+
+test("the fleet projection keeps every window of a budget-only login", () => {
+  const windows = ready({ limits: [], promo_credits: [credit()], spend: spend() });
+  assert.deepEqual(windows.map((w) => w.id), ["credit:frontier-model-credit", "spend"]);
+});
+
+test("the fleet projection keeps plan windows beside spend", () => {
+  assert.deepEqual(ready({ limits: PLAN, spend: spend() }).map((w) => w.id), ["session", "weekly_all", "spend"]);
+});
+
+test("overspend is clamped to 100 percent", () => {
+  const windows = ready({ limits: PLAN, spend: spend({ percent: 150 }) });
+  assert.equal(windows.find((w) => w.id === "spend").percent, 100);
+});
+
+test("a credit label outside the display alphabet is cleaned", () => {
+  const windows = ready({ limits: PLAN, promo_credits: [credit({ label: "Promo (50% off)! €" })] });
+  assert.equal(windows.find((w) => w.id.startsWith("credit")).long, "Promo (50 off)");
+});
+
+test("a very long credit label stays within the id and display limits", () => {
+  const windows = ready({ limits: PLAN, promo_credits: [credit({ label: "Long label ".repeat(11).slice(0, 120) })] });
+  const w = windows.find((x) => x.id.startsWith("credit"));
+  assert.ok(w.id.length <= 64 && w.long.length <= 64, `${w.id.length} ${w.long.length}`);
 });

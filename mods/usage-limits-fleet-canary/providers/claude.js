@@ -36,19 +36,33 @@ const isObject = (v) => v != null && typeof v === "object";
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 const positiveMinor = (v) => Number.isSafeInteger(v) && v > 0;
 
+const clampPercent = (p) => Math.min(100, Math.max(0, p));
+const ID_MAX = 64;
+
+// The fleet protocol's local rules accept only this label alphabet, starting with a letter or digit.
+function displayLabel(label) {
+  const clean = label.replace(/[^A-Za-z0-9 ._·()-]+/gu, " ").replace(/ {2,}/g, " ").trim().slice(0, ID_MAX).trim();
+  return /^[A-Za-z0-9]/.test(clean) ? clean : "Credit";
+}
+
+function creditId(label) {
+  const prefix = "credit:";
+  const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, ID_MAX - prefix.length).replace(/^-+|-+$/g, "");
+  return slug ? prefix + slug : "credit";
+}
+
 function creditWindows(rl) {
   const seen = new Set();
   const out = [];
   for (const c of Array.isArray(rl.promo_credits) ? rl.promo_credits : []) {
     if (!isObject(c) || c.locked_reason || !(finite(c.limit_dollars) && c.limit_dollars > 0) || !(finite(c.used_dollars) && c.used_dollars >= 0)) continue;
-    const label = typeof c.label === "string" && c.label ? c.label : null;
-    const slug = label ? label.toLowerCase().replace(/[^a-z0-9]+/g, "-") : "";
-    const id = slug ? `credit:${slug}` : "credit";
+    const label = typeof c.label === "string" ? c.label : "";
+    const id = creditId(label);
     if (seen.has(id)) continue;
     seen.add(id);
     out.push(makeWindow({
-      id, short: "cr", long: label ?? "Credit",
-      percent: finite(c.utilization) ? c.utilization : (c.used_dollars / c.limit_dollars) * 100,
+      id, short: "cr", long: displayLabel(label),
+      percent: clampPercent(finite(c.utilization) ? c.utilization : (c.used_dollars / c.limit_dollars) * 100),
       resetsAt: toEpoch(c.resets_at),
       money: { currency: "USD", usedMinor: Math.round(c.used_dollars * 100), limitMinor: Math.round(c.limit_dollars * 100), exponent: 2 },
     }));
@@ -79,8 +93,8 @@ function spendWindow(rl) {
   }
   if (!positiveMinor(limit) || !Number.isSafeInteger(used) || used < 0) return [];
   return [makeWindow({
-    id: "spend", short: "$", long: "Usage credits",
-    percent: finite(percent) ? percent : (used / limit) * 100,
+    id: "spend", short: "usd", long: "Usage credits",
+    percent: clampPercent(finite(percent) ? percent : (used / limit) * 100),
     money: { currency: currency || "USD", usedMinor: used, limitMinor: limit, exponent: Number.isSafeInteger(exponent) ? exponent : 2 },
   })];
 }
