@@ -51,19 +51,23 @@ function creditId(label) {
   return slug ? prefix + slug : "credit";
 }
 
-function creditWindows(rl) {
-  const seen = new Set();
+// The fleet protocol rejects a whole reading over 32 windows or a reset past year 9999.
+const MAX_WINDOWS = 32;
+const MAX_EPOCH = 253402300799;
+
+function creditWindows(rl, seen, room) {
   const out = [];
   for (const c of Array.isArray(rl.promo_credits) ? rl.promo_credits : []) {
     if (!isObject(c) || c.locked_reason || !(finite(c.limit_dollars) && c.limit_dollars > 0) || !(finite(c.used_dollars) && c.used_dollars >= 0)) continue;
     const label = typeof c.label === "string" ? c.label : "";
     const id = creditId(label);
-    if (seen.has(id)) continue;
+    if (out.length >= room || seen.has(id)) continue;
     seen.add(id);
+    const resetsAt = toEpoch(c.resets_at);
     out.push(makeWindow({
       id, short: "cr", long: displayLabel(label),
       percent: clampPercent(finite(c.utilization) ? c.utilization : (c.used_dollars / c.limit_dollars) * 100),
-      resetsAt: toEpoch(c.resets_at),
+      resetsAt: resetsAt >= 0 && resetsAt <= MAX_EPOCH ? resetsAt : null,
       money: { currency: "USD", usedMinor: Math.round(c.used_dollars * 100), limitMinor: Math.round(c.limit_dollars * 100), exponent: 2 },
     }));
   }
@@ -91,11 +95,12 @@ function spendWindow(rl) {
   } else {
     return [];
   }
-  if (!positiveMinor(limit) || !Number.isSafeInteger(used) || used < 0) return [];
+  exponent ??= 2;
+  if (!positiveMinor(limit) || !Number.isSafeInteger(used) || used < 0 || !Number.isInteger(exponent) || exponent < 0 || exponent > 6) return [];
   return [makeWindow({
     id: "spend", short: "usd", long: "Usage credits",
     percent: clampPercent(finite(percent) ? percent : (used / limit) * 100),
-    money: { currency: currency || "USD", usedMinor: used, limitMinor: limit, exponent: Number.isSafeInteger(exponent) ? exponent : 2 },
+    money: { currency: typeof currency === "string" && currency ? currency : "USD", usedMinor: used, limitMinor: limit, exponent },
   })];
 }
 
@@ -109,7 +114,10 @@ export function parse(text, now) {
   const plan = Array.isArray(rl.limits)
     ? rl.limits.filter((l) => l && l.percent != null).map(windowFromLimit)
     : legacyWindows(rl);
-  const windows = [...plan, ...creditWindows(rl), ...spendWindow(rl)];
+  const taken = new Set(plan.map((w) => w.id));
+  const credits = creditWindows(rl, taken, MAX_WINDOWS - plan.length - 1);
+  const spend = taken.has("spend") ? [] : spendWindow(rl);
+  const windows = [...plan, ...credits, ...spend];
   if (windows.length === 0) return unavailableReport(SOURCE, "No subscription limits", now);
   return okReport(SOURCE, now, windows, body.subscription_type ?? null);
 }

@@ -93,8 +93,8 @@ test("a money window shows what was spent on the card and a percent on the bar",
 });
 
 test("the money formatter groups thousands and names other currencies", () => {
-  assert.equal(moneyDetail({ currency: "USD", usedMinor: 123450, limitMinor: 2000000, exponent: 2 }), "$1,234.50 / $20,000.00 spent");
-  assert.equal(moneyDetail({ currency: "EUR", usedMinor: 123450, limitMinor: 2000000, exponent: 2 }), "1,234.50 EUR / 20,000.00 EUR spent");
+  assert.equal(moneyDetail({ currency: "USD", usedMinor: 123450, limitMinor: 1500000, exponent: 2 }), "$1,234.50 / $15,000.00 spent");
+  assert.equal(moneyDetail({ currency: "EUR", usedMinor: 123450, limitMinor: 1500000, exponent: 2 }), "1,234.50 EUR / 15,000.00 EUR spent");
 });
 
 const ready = (rl) => {
@@ -127,4 +127,36 @@ test("a very long credit label stays within the id and display limits", () => {
   const windows = ready({ limits: PLAN, promo_credits: [credit({ label: "Long label ".repeat(11).slice(0, 120) })] });
   const w = windows.find((x) => x.id.startsWith("credit"));
   assert.ok(w.id.length <= 64 && w.long.length <= 64, `${w.id.length} ${w.long.length}`);
+});
+
+test("the fleet projection survives more credits than the protocol allows", () => {
+  const credits = Array.from({ length: 40 }, (_, i) => credit({ label: `Credit ${i}` }));
+  const windows = ready({ limits: PLAN, promo_credits: credits, spend: spend() });
+  assert.equal(windows.length, 32);
+  assert.deepEqual(windows.slice(0, 2).map((w) => w.id), ["session", "weekly_all"]);
+  assert.equal(windows.at(-1).id, "spend");
+});
+
+test("a credit reset beyond year 9999 becomes no reset", () => {
+  const windows = ready({ limits: PLAN, promo_credits: [credit({ resets_at: 1e20 })] });
+  assert.equal(windows.find((w) => w.id.startsWith("credit")).resetsAt, null);
+});
+
+test("plan windows named spend or credit do not collide with the new windows", () => {
+  const limits = [...PLAN, { kind: "spend", percent: 5 }, { kind: "credit", percent: 6 }];
+  const windows = ready({ limits, promo_credits: [credit({ label: undefined })], spend: spend() });
+  assert.deepEqual(windows.map((w) => w.id), ["session", "weekly_all", "spend", "credit"]);
+  assert.equal(windows[2].money, undefined);
+});
+
+test("odd currency or exponent never breaks the projection or the card", () => {
+  const odd = parse(reply({ limits: PLAN, spend: spend({ limit: { amount_minor: 10000, currency: 5, exponent: 2 } }) }), NOW);
+  assert.equal(odd.windows.at(-1).money.currency, "USD");
+  for (const exponent of [-1, 7, 1.5, "2"]) {
+    assert.deepEqual(parse(reply({ limits: PLAN, spend: spend({ limit: { amount_minor: 10000, currency: "USD", exponent } }) }), NOW)
+      .windows.map((w) => w.id), ["session", "weekly_all"]);
+  }
+  ready({ limits: PLAN, extra_usage: extra({ decimal_places: 0, currency: "" }) });
+  const zero = parse(reply({ limits: PLAN, extra_usage: extra({ decimal_places: 0 }) }), NOW).windows;
+  assert.equal(moneyDetail(zero.at(-1).money), "$2,500 / $10,000 spent");
 });
