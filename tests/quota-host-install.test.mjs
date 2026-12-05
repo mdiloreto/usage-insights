@@ -20,9 +20,13 @@ const test = process.platform === "linux" ? nodeTest : nodeTest.skip;
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const SERVICE = "herdr-fleet-quota-refresh.service";
 const TIMER = "herdr-fleet-quota-refresh.timer";
-const CODE = ["agy", "frontier", "grant", "host", "main", "normalize", "providers", "runtime", "state"]
+const CODE = ["agy", "frontier", "grant", "host", "main", "normalize", "opencode-go", "providers", "runtime", "state"]
   .map((name) => `scripts/quota/${name}.mjs`)
-  .concat("mods/insights/core/util.mjs", "mods/usage-limits-fleet-canary/helpers/agy-usage.sh");
+  .concat(
+    "mods/insights/core/util.mjs",
+    "mods/usage-limits-fleet-canary/helpers/agy-usage.sh",
+    "mods/usage-limits-fleet-canary/helpers/opencode-go-limits.sh",
+  );
 const SOURCES = [...CODE, "scripts/install-quota.sh", "scripts/quota/install.mjs",
   "scripts/quota/host-install.mjs", "scripts/quota/refresh.py",
   `scripts/quota/systemd/${SERVICE}`, `scripts/quota/systemd/${TIMER}`];

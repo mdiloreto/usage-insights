@@ -6,6 +6,7 @@ import { atomicWriteJson, isLockBusyError, withStoreLock } from "../../mods/insi
 import { epoch, HISTORY, object, STALE, validReading, WIRE_VERSION } from "./normalize.mjs";
 import { readAgyState } from "./agy.mjs";
 import { readHostRecord, refreshExecutable, runRefresh } from "./host.mjs";
+import { readOpenCodeGoState } from "./opencode-go.mjs";
 import { probe } from "./providers.mjs";
 import { cliContext, ProbeError } from "./runtime.mjs";
 
@@ -17,7 +18,7 @@ const MAX_CLOCK_SKEW = 60;
 const HOST_FRESH = 90;
 const HOST_READ_GAP = 60;
 const HOST_REFRESH_MS = 8_000;
-export const PROVIDERS = ["codex", "claude", "copilot", "agy"];
+export const PROVIDERS = ["codex", "claude", "copilot", "agy", "opencode-go"];
 const MAX_STATE = 16 * 1024;
 const MONTHLY_WINDOW = "monthly_spend_limit";
 const FAILURES = new Set(["missing-cli", "auth-expired", "unsupported", "malformed",
@@ -248,13 +249,17 @@ const hostRetryTime = (state) => state.attemptedAt + Math.max(REFRESH, state.fai
 async function hostQuota({ file, provider, grant, operation, context, response }) {
   const stateFile = file.replace(/\.json$/, ".host.json");
   const agy = provider === "agy";
-  let record = agy ? await readAgyState(nowSec(), context) : await readHostRecord(provider, nowSec());
+  const opencodeGo = provider === "opencode-go";
+  let record = agy ? await readAgyState(nowSec(), context)
+    : opencodeGo ? await readOpenCodeGoState(nowSec(), context)
+    : await readHostRecord(provider, nowSec());
   if (record.status !== "ok") return response(record.status);
   let attemptedAt = nowSec();
   let retryAt = attemptedAt + HOST_READ_GAP;
   let fresh = record.current && attemptedAt - record.reading.observedAt < HOST_FRESH;
   // agy's script paces its own runs, and one can outlast what the viewer waits.
-  if (operation === "refresh" && !fresh && !agy) {
+  // opencode-go queries the local OpenCode server directly without a refresh timer.
+  if (operation === "refresh" && !fresh && !agy && !opencodeGo) {
     const state = await readHostState(stateFile, provider, grant);
     const executable = await refreshExecutable();
     if (state && attemptedAt < hostRetryTime(state)) {
@@ -277,7 +282,8 @@ async function hostQuota({ file, provider, grant, operation, context, response }
       retryAt = attemptedAt + REFRESH;
     }
   }
-  const status = fresh || (operation === "read" && record.current) ? "fresh" : record.current ? "cached" : "stale";
+  const status = opencodeGo ? (record.current ? "fresh" : "stale")
+    : fresh || (operation === "read" && record.current) ? "fresh" : record.current ? "cached" : "stale";
   return response(status, { state: { attemptedAt }, retryAt, reading: record.reading });
 }
 

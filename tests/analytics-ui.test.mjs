@@ -985,10 +985,12 @@ test("quota sections name Copilot and Antigravity per machine with their Herdr i
     { provider: "claude", status: "unobserved", windows: [] },
     { provider: "agy", status: "stale", reason: "Reading stale", observedAtMs: now - 15 * 86_400_000,
       windows: [], historyWindows: [{ label: "5h", usedPercent: 0 }] },
+    { provider: "opencode-go", status: "current", source: "OpenCode server", observedAtMs: now - 60_000,
+      windows: [{ label: "5h", usedPercent: 12 }, { label: "wk", usedPercent: 44 }, { label: "mo", usedPercent: 34 }] },
   ] }];
   const block = renderQuota(hosts, { kind: "remote", name: "linux" }, {}, { localLabel: "This Computer", now });
   const text = renderedText(block);
-  assert.match(text, /Build box.*Copilot Enterprise.*Monthly.*100%.*Omarchy collector.*Antigravity.*5h \(dated\).*0% used/);
+  assert.match(text, /Build box.*Copilot Enterprise.*Monthly.*100%.*Omarchy collector.*Antigravity.*5h \(dated\).*0% used.*OpenCode Go.*5h.*12%.*wk.*44%.*mo.*34%.*OpenCode server/);
   const assets = [];
   const walk = (node) => {
     if (typeof node !== "object" || !node) return;
@@ -996,7 +998,7 @@ test("quota sections name Copilot and Antigravity per machine with their Herdr i
     for (const child of node.childNodes) walk(child);
   };
   walk(block);
-  assert.deepEqual(assets, ["icons/copilot.svg", "mods/insights/logos/openai.svg", "mods/insights/logos/anthropic.svg", "icons/antigravity.svg"]);
+  assert.deepEqual(assets, ["icons/copilot.svg", "mods/insights/logos/openai.svg", "mods/insights/logos/anthropic.svg", "icons/antigravity.svg", "icons/opencode.svg"]);
 });
 
 test("quota renderer remains visible with no token history and token filters do not alter it", () => {

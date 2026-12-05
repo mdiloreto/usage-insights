@@ -26,7 +26,7 @@ export function cliContext(cwd, signal) {
   return { cwd, env, signal, deadline: performance.now() + 15_000 };
 }
 
-export function runCli(command, args, context, { input = "pipe", json, onStart, onLine, skipBanner } = {}) {
+export function runCli(command, args, context, { input = "pipe", json, raw, onStart, onLine, skipBanner } = {}) {
   return new Promise((resolve, reject) => {
     const remaining = context.deadline - performance.now();
     if (context.signal?.aborted) return reject(new ProbeError("unavailable"));
@@ -96,6 +96,7 @@ export function runCli(command, args, context, { input = "pipe", json, onStart, 
       context.signal?.removeEventListener("abort", abort);
       if (outcome === null) return resolve(result);
       if (outcome) return reject(new ProbeError(outcome));
+      if (raw) return resolve({ stdout: pending, code });
       if (json && pending.trim()) {
         try { return resolve({ value: JSON.parse(pending), code }); }
         catch { return reject(new ProbeError("malformed")); }
