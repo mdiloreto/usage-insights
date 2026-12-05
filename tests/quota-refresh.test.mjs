@@ -1048,6 +1048,66 @@ test("Copilot falls back to upstream collector when plugin is missing, symlinked
         fs.symlinkSync(realDir, dir);
       },
     },
+    {
+      name: "plugins-dir-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const pluginsDir = path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins");
+        const realPlugins = path.join(x.home, "real-plugins");
+        fs.renameSync(pluginsDir, realPlugins);
+        fs.symlinkSync(realPlugins, pluginsDir);
+      },
+    },
+    {
+      name: "omarchy-dir-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const omarchyDir = path.join(x.env.XDG_CONFIG_HOME, "omarchy");
+        const realOmarchy = path.join(x.home, "real-omarchy");
+        fs.renameSync(omarchyDir, realOmarchy);
+        fs.symlinkSync(realOmarchy, omarchyDir);
+      },
+    },
+    {
+      name: "plugins-dir-world-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins"), 0o777);
+      },
+    },
+    {
+      name: "plugins-dir-group-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins"), 0o775);
+      },
+    },
+    {
+      name: "config-home-dotdot",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const cfg = x.env.XDG_CONFIG_HOME;
+        fs.mkdirSync(path.join(cfg, "sub"), { mode: 0o755 });
+        x.env.XDG_CONFIG_HOME = `${cfg}/sub/..`;
+      },
+    },
+    {
+      name: "config-home-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const cfg = x.env.XDG_CONFIG_HOME;
+        const realCfg = path.join(x.home, "real-config");
+        fs.renameSync(cfg, realCfg);
+        fs.symlinkSync(realCfg, cfg);
+      },
+    },
+    {
+      name: "config-home-group-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(x.env.XDG_CONFIG_HOME, 0o775);
+      },
+    },
   ];
   for (const c of cases) {
     const x = fixture(t);

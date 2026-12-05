@@ -429,32 +429,45 @@ def run_group(command: list[str], environment: dict[str, str]) -> tuple[int, byt
             process.wait()
 
 
-def safe_plugin_executable(path: Path) -> bool:
+def safe_plugin_executable(path: Path, config_home: Path) -> bool:
     try:
-        uid = os.geteuid()
-        parent_stat = path.parent.lstat()
-        if (not stat.S_ISDIR(parent_stat.st_mode)
-                or parent_stat.st_uid != uid
-                or (parent_stat.st_mode & 0o022) != 0):
+        relative = path.relative_to(config_home)
+        if not relative.parts or ".." in relative.parts:
             return False
+        uid = os.geteuid()
+        current = config_home
+        for part in (None, *relative.parts[:-1]):
+            if part is not None:
+                current = current / part
+            dir_stat = current.lstat()
+            if (not stat.S_ISDIR(dir_stat.st_mode)
+                    or dir_stat.st_uid != uid
+                    or (dir_stat.st_mode & 0o022) != 0):
+                return False
         file_stat = path.lstat()
         if (not stat.S_ISREG(file_stat.st_mode)
                 or file_stat.st_uid != uid
                 or (file_stat.st_mode & 0o022) != 0):
             return False
         return os.access(path, os.X_OK)
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
 def collector_executable(provider: str, environment: dict[str, str]) -> Path:
     if provider == "copilot":
         raw_config = environment.get("XDG_CONFIG_HOME")
-        config_home = (Path(raw_config) if raw_config and Path(raw_config).is_absolute()
-                       else Path.home() / ".config")
-        plugin = config_home / COPILOT_PLUGIN_RELATIVE
-        if safe_plugin_executable(plugin):
-            return plugin
+        try:
+            config_home = (Path(raw_config)
+                           if isinstance(raw_config, str) and raw_config
+                           and os.path.isabs(raw_config)
+                           and os.path.normpath(raw_config) == raw_config
+                           else Path.home() / ".config")
+            plugin = config_home / COPILOT_PLUGIN_RELATIVE
+            if safe_plugin_executable(plugin, config_home):
+                return plugin
+        except (OSError, RuntimeError, ValueError):
+            pass
     return Path(environment["OMARCHY_PATH"]) / "bin" / f"{COLLECTOR_PREFIX}{provider}"
 
 
