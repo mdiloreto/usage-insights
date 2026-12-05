@@ -154,7 +154,7 @@ for account in data.get('accounts',[]):
         account['fetchedAt']=data['limitsFetchedAt']
 print(json.dumps(data))
 PY`;
-const run = (x, args = []) => spawnSync("python3", [helper, ...args], { env: x.env, encoding: "utf8" });
+const run = (x, args = [], opts = {}) => spawnSync("python3", [helper, ...args], { env: x.env, encoding: "utf8", ...opts });
 const calls = (x) => fs.existsSync(path.join(x.home, "calls")) ? fs.readFileSync(path.join(x.home, "calls"), "utf8") : "";
 const saved = (x, id) => JSON.parse(fs.readFileSync(path.join(x.usage, `${id}.json`)));
 function prior(x, id, value) {
@@ -919,8 +919,8 @@ for (const [id, otherId, otherSignature] of [["codex", "agy", "root,max_age"]]) 
   });
 }
 
-function copilotPlugin(x, body) {
-  const dir = path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins/mateod.agents");
+function copilotPlugin(x, body, configHome = x.env.XDG_CONFIG_HOME) {
+  const dir = path.join(configHome, "omarchy/plugins/mateod.agents");
   fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
   fs.chmodSync(dir, 0o755);
   const providerFile = path.join(dir, "agent-usage-opencode-provider.py");
@@ -984,6 +984,7 @@ test("Copilot prefers safe mateod.agents plugin, bypasses scan and model probe, 
   copilotPlugin(x, live(pluginRecord));
   const r = run(x, ["copilot"]);
   assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout + r.stderr, /mateod\.agents plugin rejected/);
   assert.equal(calls(x), "copilot-plugin --limits-only\n");
   const output = saved(x, "copilot");
   assert.equal(output.limitsStale, false);
@@ -1000,8 +1001,10 @@ test("Copilot prefers safe mateod.agents plugin, bypasses scan and model probe, 
 });
 
 test("Copilot falls back to upstream collector when plugin is missing, symlinked, or writable", (t) => {
+  // A foreign-owned directory cannot be tested without root, so the st_uid branch has no regression test.
+  const rejectedLog = "herdr-fleet-quota-refresh: copilot: mateod.agents plugin rejected (symlinked, foreign-owned, group/world-writable, or non-executable path); using the Omarchy collector\n";
   const cases = [
-    { name: "missing", setup: () => {} },
+    { name: "missing", rejected: false, setup: () => {} },
     {
       name: "plugin-symlink",
       setup: (x) => {
@@ -1048,15 +1051,115 @@ test("Copilot falls back to upstream collector when plugin is missing, symlinked
         fs.symlinkSync(realDir, dir);
       },
     },
+    {
+      name: "plugins-dir-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const pluginsDir = path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins");
+        const realPlugins = path.join(x.home, "real-plugins");
+        fs.renameSync(pluginsDir, realPlugins);
+        fs.symlinkSync(realPlugins, pluginsDir);
+      },
+    },
+    {
+      name: "omarchy-dir-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const omarchyDir = path.join(x.env.XDG_CONFIG_HOME, "omarchy");
+        const realOmarchy = path.join(x.home, "real-omarchy");
+        fs.renameSync(omarchyDir, realOmarchy);
+        fs.symlinkSync(realOmarchy, omarchyDir);
+      },
+    },
+    {
+      name: "omarchy-dir-world-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(path.join(x.env.XDG_CONFIG_HOME, "omarchy"), 0o777);
+      },
+    },
+    {
+      name: "plugins-dir-world-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins"), 0o777);
+      },
+    },
+    {
+      name: "plugins-dir-group-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins"), 0o775);
+      },
+    },
+    {
+      name: "config-home-symlink",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const cfg = x.env.XDG_CONFIG_HOME;
+        const realCfg = path.join(x.home, "real-config");
+        fs.renameSync(cfg, realCfg);
+        fs.symlinkSync(realCfg, cfg);
+      },
+    },
+    {
+      name: "config-home-group-writable",
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(x.env.XDG_CONFIG_HOME, 0o775);
+      },
+    },
+    {
+      name: "config-home-dotdot",
+      expectedCalls: "copilot-plugin --limits-only\n",
+      expectedTier: "HomePlugin",
+      rejected: false,
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        copilotPlugin(x, live(record("copilot", { tierLabel: "HomePlugin" })), path.join(x.home, ".config"));
+        const cfg = x.env.XDG_CONFIG_HOME;
+        fs.mkdirSync(path.join(cfg, "sub"), { mode: 0o755 });
+        x.env.XDG_CONFIG_HOME = `${cfg}/sub/..`;
+      },
+    },
+    {
+      name: "config-home-trailing-slash",
+      expectedCalls: "copilot-plugin --limits-only\n",
+      expectedTier: "HomePlugin",
+      rejected: false,
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        copilotPlugin(x, live(record("copilot", { tierLabel: "HomePlugin" })), path.join(x.home, ".config"));
+        x.env.XDG_CONFIG_HOME = `${x.env.XDG_CONFIG_HOME}/`;
+      },
+    },
+    {
+      name: "config-home-relative",
+      expectedCalls: "copilot-plugin --limits-only\n",
+      expectedTier: "HomePlugin",
+      rejected: false,
+      cwd: (x) => x.home,
+      setup: (x) => {
+        copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        copilotPlugin(x, live(record("copilot", { tierLabel: "HomePlugin" })), path.join(x.home, ".config"));
+        x.env.XDG_CONFIG_HOME = "config";
+      },
+    },
   ];
   for (const c of cases) {
     const x = fixture(t);
     collector(x, "copilot", live(record("copilot", { tierLabel: "Upstream" })));
     c.setup(x);
-    const r = run(x, ["copilot"]);
+    const r = run(x, ["copilot"], c.cwd ? { cwd: c.cwd(x) } : {});
     assert.equal(r.status, 0, `${c.name}: ${r.stdout + r.stderr}`);
-    assert.equal(calls(x), "copilot --limits-only\n", c.name);
-    assert.equal(saved(x, "copilot").tierLabel, "Upstream", c.name);
+    assert.equal(calls(x), c.expectedCalls ?? "copilot --limits-only\n", c.name);
+    assert.equal(saved(x, "copilot").tierLabel, c.expectedTier ?? "Upstream", c.name);
+    if (c.rejected === false) {
+      assert.doesNotMatch(r.stdout + r.stderr, /mateod\.agents plugin rejected/, c.name);
+    } else {
+      assert.ok(r.stdout.includes(rejectedLog), c.name);
+    }
+    assert.equal((r.stdout + r.stderr).includes(x.home), false, c.name);
     assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false, c.name);
     assert.equal(fs.existsSync(path.join(x.home, "probe-touched")), false, c.name);
   }
