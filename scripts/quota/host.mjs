@@ -17,7 +17,7 @@ const WEEK = 7 * 24 * HOUR;
 const SESSION = /^Session(?: \(5-hour\))?$/;
 const WEEKLY = /^Weekly(?: \(7-day\))?$/;
 const SCOPED = /^(Opus|Sonnet|Haiku|Fable|Cowork) Weekly$/;
-const MONTHLY = /^Monthly allowance$/;
+const MONTHLY = /^(?:Monthly allowance|Premium AI credits|Premium Interactions)$/;
 
 const malformed = () => { throw new ProbeError("malformed"); };
 const unreadable = (status) => ({ status, reading: null, current: false });
