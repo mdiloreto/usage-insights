@@ -42,6 +42,30 @@ test("Copilot maps its monthly allowance and an exact 1.0 is 100", async () => {
     [["monthly", "mo", "Monthly", 100, null]]);
 });
 
+test("Copilot accepts Premium AI credits and Premium Interactions as monthly windows and rejects unrelated labels", async () => {
+  const base = JSON.parse(await load("copilot"));
+  const now = observed(JSON.stringify(base)) + 5;
+  for (const label of ["Premium AI credits", "Premium Interactions"]) {
+    const text = JSON.stringify({ ...base, limits: [{ label, title: label, percent: 0.42, resetsAt: "2026-12-01T00:00:00+00:00" }] });
+    const got = parseHostRecord("copilot", text, now);
+    assert.equal(got.status, "ok");
+    assert.equal(got.current, true);
+    assert.deepEqual(got.reading.windows.map((w) => [w.id, w.short, w.long, w.percent, w.durationSec]),
+      [["monthly", "mo", "Monthly", 42, null]]);
+    const wrongProvider = parseHostRecord("claude", JSON.stringify({ ...JSON.parse(text), id: "claude" }), now);
+    assert.equal(wrongProvider.status, "unsupported");
+  }
+  for (const label of ["Premium AI credits (est.)", "Monthly spend", "Chat", "Completions"]) {
+    const text = JSON.stringify({ ...base, limits: [{ label, percent: 0.25, resetsAt: "" }] });
+    assert.equal(parseHostRecord("copilot", text, now).status, "unsupported");
+  }
+  const duplicate = JSON.stringify({ ...base, limits: [
+    { label: "Monthly allowance", percent: 0.1, resetsAt: "" },
+    { label: "Premium AI credits", percent: 0.2, resetsAt: "" },
+  ] });
+  assert.equal(parseHostRecord("copilot", duplicate, now).status, "malformed");
+});
+
 test("an Omarchy record is not a source for Antigravity", async () => {
   const text = JSON.stringify({ ...JSON.parse(await load("claude")), id: "agy" });
   assert.deepEqual(parseHostRecord("agy", text, observed(text) + 5), { status: "unsupported", reading: null, current: false });

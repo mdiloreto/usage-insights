@@ -112,6 +112,32 @@ if __name__ == '__main__':
 `, { mode: 0o755 });
     return;
   }
+  if (id === "copilot") {
+    fs.writeFileSync(file, `#!/usr/bin/env python3
+import os,subprocess,sys
+from pathlib import Path
+AGENT_ID='copilot'
+def blank_stats():
+    return {'totalPrompts': 0, 'monthCredits': 0.0}
+def cached_scan(agent_id,sources,max_age,scan):
+    (Path(os.environ['HOME'])/'history-touched').write_text('must not scan')
+    raise RuntimeError('history scan must be bypassed')
+def main():
+    stats=cached_scan(AGENT_ID,[],900,lambda: (blank_stats(), True))
+    assert stats == blank_stats()
+    with (Path(os.environ['HOME'])/'calls').open('a') as calls:
+        calls.write('copilot '+' '.join(sys.argv[1:])+'\\n')
+    result=subprocess.run(['/bin/sh','-c',${JSON.stringify(body)}],stdout=subprocess.PIPE)
+    if result.returncode:
+        return result.returncode
+    sys.stdout.buffer.write(result.stdout)
+    return 0
+if __name__ == '__main__':
+    (Path(os.environ['HOME'])/'cli-fallback').write_text('must not execute CLI')
+    raise SystemExit(main())
+`, { mode: 0o755 });
+    return;
+  }
   fs.writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' "${id} $*" >> "$HOME/calls"\n${body}\n`, { mode: 0o755 });
 }
 const record = (id, fields = {}) => ({ schemaVersion: 1, ready: true, id, updatedAt: new Date().toISOString(),
@@ -892,3 +918,207 @@ for (const [id, otherId, otherSignature] of [["codex", "agy", "root,max_age"]]) 
     }
   });
 }
+
+function copilotPlugin(x, body) {
+  const dir = path.join(x.env.XDG_CONFIG_HOME, "omarchy/plugins/mateod.agents");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+  fs.chmodSync(dir, 0o755);
+  const providerFile = path.join(dir, "agent-usage-opencode-provider.py");
+  fs.writeFileSync(providerFile, `import os
+from pathlib import Path
+def cached_probe_models(provider_id, auth_help, force):
+    (Path(os.environ['HOME'])/'probe-touched').write_text('must not probe')
+    raise RuntimeError('model probe must be bypassed')
+`, { mode: 0o644 });
+  const pluginFile = path.join(dir, "agent-usage-copilot");
+  fs.writeFileSync(pluginFile, `#!/usr/bin/env python3
+from importlib.machinery import SourceFileLoader
+import importlib.util, os, subprocess, sys
+from pathlib import Path
+from types import ModuleType
+
+def load_module(name, p):
+    loader = SourceFileLoader(name, str(p))
+    spec = importlib.util.spec_from_loader(name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+OPENCODE = load_module('agent_usage_opencode_provider', Path(__file__).with_name('agent-usage-opencode-provider.py'))
+UPSTREAM = ModuleType('omarchy_agent_usage_copilot')
+UPSTREAM.AGENT_ID = 'copilot'
+def blank_stats():
+    return {'totalPrompts': 0, 'monthCredits': 0.0}
+def cached_scan(agent_id, sources, max_age, scan):
+    (Path(os.environ['HOME'])/'history-touched').write_text('must not scan')
+    raise RuntimeError('history scan must be bypassed')
+def main():
+    stats = UPSTREAM.cached_scan(UPSTREAM.AGENT_ID, [], 900, lambda: (UPSTREAM.blank_stats(), True))
+    assert stats == {**UPSTREAM.blank_stats(), 'nativeHasStats': False, 'opencodeHasStats': False}
+    probe = OPENCODE.cached_probe_models('github-copilot', '', False)
+    assert probe == {'ready': False}
+    with (Path(os.environ['HOME'])/'calls').open('a') as calls:
+        calls.write('copilot-plugin ' + ' '.join(sys.argv[1:]) + '\\n')
+    result = subprocess.run(['/bin/sh', '-c', ${JSON.stringify(body)}], stdout=subprocess.PIPE)
+    if result.returncode:
+        return result.returncode
+    sys.stdout.buffer.write(result.stdout)
+    return 0
+UPSTREAM.blank_stats = blank_stats
+UPSTREAM.cached_scan = cached_scan
+UPSTREAM.main = main
+if __name__ == '__main__':
+    (Path(os.environ['HOME'])/'cli-fallback').write_text('must not execute CLI')
+    raise SystemExit(UPSTREAM.main())
+`, { mode: 0o755 });
+  return { dir, pluginFile, providerFile };
+}
+
+test("Copilot prefers safe mateod.agents plugin, bypasses scan and model probe, and publishes fresh quota", (t) => {
+  const x = fixture(t);
+  collector(x, "copilot", live(record("copilot", { tierLabel: "Free" })));
+  const pluginRecord = record("copilot", {
+    tierLabel: "Enterprise",
+    limits: [{ label: "Premium AI credits", title: "Premium AI credits", percent: 0.25, resetsAt: "2030-05-01T00:00:00+00:00" }],
+  });
+  copilotPlugin(x, live(pluginRecord));
+  const r = run(x, ["copilot"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(calls(x), "copilot-plugin --limits-only\n");
+  const output = saved(x, "copilot");
+  assert.equal(output.limitsStale, false);
+  assert.equal(output.tierLabel, "Enterprise");
+  assert.equal(output.limits[0].label, "Premium AI credits");
+  assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false);
+  assert.equal(fs.existsSync(path.join(x.home, "probe-touched")), false);
+  assert.equal(fs.existsSync(path.join(x.home, "cli-fallback")), false);
+  const parsed = parseHostRecord("copilot", JSON.stringify(output), Math.floor(Date.now() / 1000) + 1);
+  assert.equal(parsed.status, "ok");
+  assert.equal(parsed.current, true);
+  assert.equal(parsed.reading.plan, "enterprise");
+  assert.deepEqual(parsed.reading.windows.map((w) => [w.id, w.percent, w.durationSec]), [["monthly", 25, null]]);
+});
+
+test("Copilot falls back to upstream collector when plugin is missing, symlinked, or writable", (t) => {
+  const cases = [
+    { name: "missing", setup: () => {} },
+    {
+      name: "plugin-symlink",
+      setup: (x) => {
+        const { dir, pluginFile } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const target = path.join(dir, "real-plugin");
+        fs.renameSync(pluginFile, target);
+        fs.symlinkSync(target, pluginFile);
+      },
+    },
+    {
+      name: "plugin-group-writable",
+      setup: (x) => {
+        const { pluginFile } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(pluginFile, 0o775);
+      },
+    },
+    {
+      name: "plugin-world-writable",
+      setup: (x) => {
+        const { pluginFile } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(pluginFile, 0o757);
+      },
+    },
+    {
+      name: "plugin-not-executable",
+      setup: (x) => {
+        const { pluginFile } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(pluginFile, 0o644);
+      },
+    },
+    {
+      name: "parent-dir-group-writable",
+      setup: (x) => {
+        const { dir } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        fs.chmodSync(dir, 0o775);
+      },
+    },
+    {
+      name: "parent-dir-symlink",
+      setup: (x) => {
+        const { dir } = copilotPlugin(x, live(record("copilot", { tierLabel: "Plugin" })));
+        const realDir = path.join(x.home, "real-mateod-agents");
+        fs.renameSync(dir, realDir);
+        fs.symlinkSync(realDir, dir);
+      },
+    },
+  ];
+  for (const c of cases) {
+    const x = fixture(t);
+    collector(x, "copilot", live(record("copilot", { tierLabel: "Upstream" })));
+    c.setup(x);
+    const r = run(x, ["copilot"]);
+    assert.equal(r.status, 0, `${c.name}: ${r.stdout + r.stderr}`);
+    assert.equal(calls(x), "copilot --limits-only\n", c.name);
+    assert.equal(saved(x, "copilot").tierLabel, "Upstream", c.name);
+    assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false, c.name);
+    assert.equal(fs.existsSync(path.join(x.home, "probe-touched")), false, c.name);
+  }
+});
+
+test("Copilot bootstrap works with upstream-shaped collector without scanning", (t) => {
+  const x = fixture(t);
+  collector(x, "copilot", live(record("copilot", {
+    tierLabel: "Pro",
+    limits: [{ label: "Monthly allowance", percent: 0.5, resetsAt: "2030-05-01T00:00:00+00:00" }],
+  })));
+  const r = run(x, ["copilot"]);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(calls(x), "copilot --limits-only\n");
+  assert.equal(saved(x, "copilot").limitsStale, false);
+  assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false);
+  assert.equal(fs.existsSync(path.join(x.home, "cli-fallback")), false);
+});
+
+test("unsupported Copilot private interface exits 78 without scanning or CLI fallback", (t) => {
+  const upstreamMutations = [
+    source => source.replace("AGENT_ID='copilot'", "AGENT_ID='other'"),
+    source => source.replace("def main():", "def main(required):"),
+    source => source.replace("def cached_scan(agent_id,sources,max_age,scan):", "def cached_scan():"),
+    source => source + "\nblank_stats = None\n",
+    source => source + "\nmain = None\n",
+    () => "#!/bin/sh\necho not python\n",
+  ];
+  for (const mutate of upstreamMutations) {
+    const x = fixture(t), old = record("copilot");
+    prior(x, "copilot", old);
+    collector(x, "copilot", live(record("copilot")));
+    const file = path.join(x.omarchy, "bin", "omarchy-agent-usage-copilot");
+    fs.writeFileSync(file, mutate(fs.readFileSync(file, "utf8")));
+    const r = run(x, ["copilot"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /copilot: quota-only adapter unavailable or incompatible; no CLI fallback \(exit 78\)/);
+    assert.doesNotMatch(r.stdout + r.stderr, /Traceback|RuntimeError/);
+    assert.equal(calls(x), "");
+    assert.deepEqual(saved(x, "copilot"), { ...old, limitsStale: true });
+    assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false);
+    assert.equal(fs.existsSync(path.join(x.home, "cli-fallback")), false);
+  }
+
+  const pluginMutations = [
+    source => source.replace("UPSTREAM.AGENT_ID = 'copilot'", "UPSTREAM.AGENT_ID = 'other'"),
+    source => source + "\nOPENCODE.cached_probe_models = None\n",
+    source => source + "\nUPSTREAM.blank_stats = None\n",
+  ];
+  for (const mutate of pluginMutations) {
+    const x = fixture(t), old = record("copilot");
+    prior(x, "copilot", old);
+    const { pluginFile } = copilotPlugin(x, live(record("copilot")));
+    fs.writeFileSync(pluginFile, mutate(fs.readFileSync(pluginFile, "utf8")));
+    const r = run(x, ["copilot"]);
+    assert.equal(r.status, 1);
+    assert.match(r.stdout, /copilot: quota-only adapter unavailable or incompatible; no CLI fallback \(exit 78\)/);
+    assert.doesNotMatch(r.stdout + r.stderr, /Traceback|RuntimeError/);
+    assert.equal(calls(x), "");
+    assert.deepEqual(saved(x, "copilot"), { ...old, limitsStale: true });
+    assert.equal(fs.existsSync(path.join(x.home, "history-touched")), false);
+    assert.equal(fs.existsSync(path.join(x.home, "probe-touched")), false);
+    assert.equal(fs.existsSync(path.join(x.home, "cli-fallback")), false);
+  }
+});
