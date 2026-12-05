@@ -13,9 +13,13 @@ import { readOwnedFile, withGrant } from "./grant.mjs";
 import { directory, homeDirectory } from "./state.mjs";
 
 export const root = fileURLToPath(new URL("../../", import.meta.url));
-const BUNDLE_FILES = ["agy", "frontier", "grant", "host", "main", "normalize", "providers", "runtime", "state"]
+const BUNDLE_FILES = ["agy", "frontier", "grant", "host", "main", "normalize", "opencode-go", "providers", "runtime", "state"]
   .map((name) => `scripts/quota/${name}.mjs`)
-  .concat("mods/insights/core/util.mjs", "mods/usage-limits-fleet-canary/helpers/agy-usage.sh");
+  .concat(
+    "mods/insights/core/util.mjs",
+    "mods/usage-limits-fleet-canary/helpers/agy-usage.sh",
+    "mods/usage-limits-fleet-canary/helpers/opencode-go-limits.sh",
+  );
 const HELPER = "scripts/quota/refresh.py";
 const SERVICE = "herdr-fleet-quota-refresh.service";
 const TIMER = "herdr-fleet-quota-refresh.timer";
