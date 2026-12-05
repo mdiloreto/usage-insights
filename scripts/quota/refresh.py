@@ -157,6 +157,70 @@ scope['cached_local_stats'] = no_history
 sys.argv = [sys.argv[1], '--limits-only']
 raise SystemExit(main())
 """
+# Copilot has two collector shapes: the mateod.agents plugin wrapper (which
+# loads UPSTREAM and OPENCODE modules) and the upstream Omarchy collector.
+# Both scan local history/opencode.db even under --limits-only; bypass scans
+# and model probes while preserving quota/auth/account-pinning behavior.
+COPILOT_QUOTA_BOOTSTRAP = """
+import inspect
+import runpy
+import sys
+
+try:
+    native = runpy.run_path(sys.argv[1], run_name='herdr_quota_adapter')
+    upstream = native.get('UPSTREAM')
+    opencode = native.get('OPENCODE')
+    if inspect.ismodule(upstream) and inspect.ismodule(opencode):
+        main = getattr(upstream, 'main', None)
+        cached_scan = getattr(upstream, 'cached_scan', None)
+        blank_stats = getattr(upstream, 'blank_stats', None)
+        probe = getattr(opencode, 'cached_probe_models', None)
+        if (getattr(upstream, 'AGENT_ID', None) != 'copilot'
+                or not inspect.isfunction(main)
+                or not callable(cached_scan)
+                or not callable(blank_stats)
+                or not callable(probe)
+                or 'cached_scan' not in main.__code__.co_names):
+            raise ValueError('unsupported plugin collector')
+        inspect.signature(main).bind()
+        inspect.signature(cached_scan).bind('copilot', [], 0, None)
+        inspect.signature(blank_stats).bind()
+        inspect.signature(probe).bind('github-copilot', '', False)
+
+        def no_scan(*args, **kwargs):
+            return {**blank_stats(), 'nativeHasStats': False, 'opencodeHasStats': False}
+
+        def no_probe(*args, **kwargs):
+            return {'ready': False}
+
+        upstream.cached_scan = no_scan
+        opencode.cached_probe_models = no_probe
+    else:
+        main = native.get('main')
+        if not inspect.isfunction(main):
+            raise ValueError('unsupported main')
+        scope = main.__globals__
+        cached_scan = scope.get('cached_scan')
+        blank_stats = scope.get('blank_stats')
+        if (scope.get('AGENT_ID') != 'copilot'
+                or not callable(cached_scan)
+                or not callable(blank_stats)
+                or 'cached_scan' not in main.__code__.co_names):
+            raise ValueError('unsupported collector')
+        inspect.signature(main).bind()
+        inspect.signature(cached_scan).bind('copilot', [], 0, None)
+        inspect.signature(blank_stats).bind()
+
+        def no_scan(*args, **kwargs):
+            return blank_stats()
+
+        scope['cached_scan'] = no_scan
+except Exception:
+    raise SystemExit(78) from None
+
+sys.argv = [sys.argv[1], '--limits-only']
+raise SystemExit(main())
+"""
 # Seconds to wait after a successful pass. Claude's usage endpoint rate limits
 # a probe made about 60 s after a success, so it waits longer.
 SUCCESS_INTERVAL = {"claude": 150}
@@ -164,7 +228,9 @@ DEFAULT_SUCCESS_INTERVAL = 60
 QUOTA_ONLY_BOOTSTRAPS = {
     "claude": CLAUDE_QUOTA_BOOTSTRAP,
     "codex": "PROVIDER, ARITY = 'codex', 1\n" + CACHED_STATS_BOOTSTRAP,
+    "copilot": COPILOT_QUOTA_BOOTSTRAP,
 }
+COPILOT_PLUGIN_RELATIVE = Path("omarchy/plugins/mateod.agents/agent-usage-copilot")
 # Antigravity has no collector here: the quota helper's bundle carries the one
 # script that runs agy, and it keeps its own saved reading and backoff.
 AGY_SCRIPT = ".local/lib/herdr-quota-v1/mods/usage-limits-fleet-canary/helpers/agy-usage.sh"
@@ -363,6 +429,35 @@ def run_group(command: list[str], environment: dict[str, str]) -> tuple[int, byt
             process.wait()
 
 
+def safe_plugin_executable(path: Path) -> bool:
+    try:
+        uid = os.geteuid()
+        parent_stat = path.parent.lstat()
+        if (not stat.S_ISDIR(parent_stat.st_mode)
+                or parent_stat.st_uid != uid
+                or (parent_stat.st_mode & 0o022) != 0):
+            return False
+        file_stat = path.lstat()
+        if (not stat.S_ISREG(file_stat.st_mode)
+                or file_stat.st_uid != uid
+                or (file_stat.st_mode & 0o022) != 0):
+            return False
+        return os.access(path, os.X_OK)
+    except OSError:
+        return False
+
+
+def collector_executable(provider: str, environment: dict[str, str]) -> Path:
+    if provider == "copilot":
+        raw_config = environment.get("XDG_CONFIG_HOME")
+        config_home = (Path(raw_config) if raw_config and Path(raw_config).is_absolute()
+                       else Path.home() / ".config")
+        plugin = config_home / COPILOT_PLUGIN_RELATIVE
+        if safe_plugin_executable(plugin):
+            return plugin
+    return Path(environment["OMARCHY_PATH"]) / "bin" / f"{COLLECTOR_PREFIX}{provider}"
+
+
 def collect(executable: Path, environment: dict[str, str], provider: str) -> dict[str, Any]:
     bootstrap = QUOTA_ONLY_BOOTSTRAPS.get(provider)
     command = ([sys.executable, "-B", "-c", bootstrap, str(executable)]
@@ -436,8 +531,7 @@ def refresh(provider: str, usage: Path, control: Path, environment: dict[str, st
     try:
         try:
             started_ms = time.time_ns() // 1_000_000
-            new = collect(Path(environment["OMARCHY_PATH"]) / "bin" /
-                          f"omarchy-agent-usage-{provider}", environment, provider)
+            new = collect(collector_executable(provider, environment), environment, provider)
             observed_ms = time.time_ns() // 1_000_000
             native_status = new.get("usageStatusText")
             if isinstance(native_status, str) and native_status in NATIVE_STATUS_MESSAGES:
