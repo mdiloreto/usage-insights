@@ -432,8 +432,6 @@ def run_group(command: list[str], environment: dict[str, str]) -> tuple[int, byt
 def safe_plugin_executable(path: Path, config_home: Path) -> bool:
     try:
         relative = path.relative_to(config_home)
-        if not relative.parts or ".." in relative.parts:
-            return False
         uid = os.geteuid()
         current = config_home
         for part in (None, *relative.parts[:-1]):
@@ -466,6 +464,8 @@ def collector_executable(provider: str, environment: dict[str, str]) -> Path:
             plugin = config_home / COPILOT_PLUGIN_RELATIVE
             if safe_plugin_executable(plugin, config_home):
                 return plugin
+            if os.path.lexists(plugin):
+                log("copilot", "mateod.agents plugin rejected (symlinked, foreign-owned, group/world-writable, or non-executable path); using the Omarchy collector")
         except (OSError, RuntimeError, ValueError):
             pass
     return Path(environment["OMARCHY_PATH"]) / "bin" / f"{COLLECTOR_PREFIX}{provider}"
