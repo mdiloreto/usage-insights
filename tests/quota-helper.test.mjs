@@ -308,7 +308,7 @@ test("fixed opt-in launcher reserves 73/74 and invalid argv creates no state", a
   const f = await fixture(t, { install: false });
   const argv = [launch, "read", "codex", WRONG_BINDING];
   assert.equal((await f.command("/bin/sh", argv)).code, 73);
-  for (const provider of ["copilot", "agy"]) {
+  for (const provider of ["copilot", "agy", "opencode-go"]) {
     for (const operation of ["read", "refresh"]) {
       assert.equal((await f.command("/bin/sh", [launch, operation, provider, WRONG_BINDING])).code, 73);
     }
@@ -1436,6 +1436,91 @@ test("a refresh of Antigravity never runs agy or the host refresh, and dates or 
   assert.deepEqual(await log(), []);
   await assert.rejects(access(path.join(f.state, "agy.host.json")), { code: "ENOENT" });
   await assert.rejects(access(path.join(f.home, "agy-ran")), { code: "ENOENT" });
+});
+
+async function openCodeHost(f) {
+  for (const tool of ["cat", "date", "grep", "mktemp", "rm", "sed", "sleep", "tail"]) {
+    await symlink(`/usr/bin/${tool}`, path.join(f.bin, tool)).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  const localBin = path.join(f.home, ".local/bin");
+  await mkdir(localBin, { recursive: true, mode: 0o700 });
+  const bin = path.join(localBin, "opencode");
+  const modeFile = path.join(f.home, "opencode-mode");
+  const bodyFile = path.join(f.home, "opencode-body");
+  await writeFile(bin, `#!/bin/sh
+mode=$(cat "$HOME/opencode-mode" 2>/dev/null || echo ok)
+if [ "$1" = service ]; then
+  if [ "$mode" = stopped ]; then echo stopped; exit 0; fi
+  echo http://127.0.0.1:50000
+  exit 0
+fi
+if [ "$1" = --version ]; then
+  echo "opencode v2.4.5"
+  exit 0
+fi
+if [ "$mode" = fail ]; then
+  echo "HTTP 500 Internal Server Error" >&2
+  exit 1
+fi
+cat "$HOME/opencode-body"
+exit 0
+`, { mode: 0o700 });
+  return {
+    remove: () => rm(bin, { force: true }),
+    set: async (mode, body = "") => {
+      await writeFile(modeFile, `${mode}\n`);
+      await writeFile(bodyFile, body);
+    },
+  };
+}
+
+test("OpenCode Go is served from the local OpenCode server, in the checkout and the installed bundle", async (t) => {
+  const f = await fixture(t);
+  const oc = await openCodeHost(f);
+  const log = await installRefresh(f);
+  const goReply = (go) => `${JSON.stringify({ location: { directory: "/x" }, data: go === null ? null : { workspace: { id: "wrk_1" }, go } })}\n`;
+  const futureGo = () => ({
+    rolling: { percent: 12, limited: false, resetsAt: (now() + HOUR) * 1_000 },
+    weekly: { percent: 44, limited: false, resetsAt: (now() + 3 * 86_400) * 1_000 },
+    monthly: { percent: 34, limited: false, resetsAt: (now() + 10 * 86_400) * 1_000 },
+  });
+  await oc.set("ok", goReply(futureGo()));
+  for (const viaLauncher of [false, true]) {
+    for (const operation of ["read", "refresh"]) {
+      const got = await f.quota(operation, "opencode-go", viaLauncher);
+      assert.equal(got.status, "fresh");
+      assert.equal(got.reading.source, "host");
+      assert.equal(got.reading.account, null);
+      assert.equal(got.reading.plan, null);
+      assert.deepEqual(got.reading.windows.map((w) => [w.id, w.percent]),
+        [["session", 12], ["weekly_all", 44], ["monthly", 34]]);
+      assert.equal(got.retryAt - got.attemptedAt, 60);
+      const parsed = parseQuotaReply({ code: 0, stdout: JSON.stringify(got) },
+        { provider: "opencode-go", binding: f.binding, now: now(), sentAt: now() - 5 });
+      assert.deepEqual(parsed.data.reading.windows.map((w) => w.short), ["5h", "wk", "mo"]);
+    }
+  }
+  const expiredGo = {
+    rolling: { percent: 12, limited: false, resetsAt: (now() - 60) * 1_000 },
+    weekly: { percent: 44, limited: false, resetsAt: (now() - 60) * 1_000 },
+    monthly: { percent: 34, limited: false, resetsAt: (now() - 60) * 1_000 },
+  };
+  await oc.set("ok", goReply(expiredGo));
+  assert.equal((await f.quota("read", "opencode-go")).status, "stale");
+  await oc.set("stopped");
+  assert.deepEqual([(await f.quota("read", "opencode-go")).status, (await f.quota("read", "opencode-go")).reading], ["unavailable", null]);
+  await oc.set("ok", goReply(null));
+  assert.equal((await f.quota("read", "opencode-go")).status, "auth-expired");
+  await oc.set("ok", goReply(undefined));
+  assert.equal((await f.quota("read", "opencode-go")).status, "unsupported");
+  await oc.set("fail");
+  assert.equal((await f.quota("read", "opencode-go")).status, "unavailable");
+  await oc.remove();
+  assert.equal((await f.quota("read", "opencode-go")).status, "missing-cli");
+  assert.deepEqual(await log(), []);
+  await assert.rejects(access(path.join(f.state, "opencode-go.host.json")), { code: "ENOENT" });
 });
 
 test("stale host records are dated and a record past the history bound gives no reading", async (t) => {

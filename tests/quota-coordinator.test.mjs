@@ -648,12 +648,14 @@ function hostReport(now, provider = "copilot", patch = {}) {
   const windows = {
     copilot: [win("monthly", 100, null, now + 3_600)],
     agy: [win("session", 0, 18_000, null), win("weekly_all", 0, 604_800, null)],
+    "opencode-go": [win("session", 12, 18_000, now + 3_600), win("weekly_all", 44, 604_800, now + 86_400),
+      win("monthly", 34, null, now + 10 * 86_400)],
     claude: [win("session", 4, 18_000, now + 120), win("weekly_all", 8, 604_800, now + 3_600),
       win("weekly_scoped:Fable", 0, 604_800, now + 3_600)],
   }[provider];
   return { version: WIRE_VERSION, provider, status: "fresh", readAt: now, attemptedAt: now, retryAt: now + 60,
     binding: BINDING, reading: { source: "host", observedAt: now - 20, account: null,
-      plan: { copilot: "enterprise", agy: "pro", claude: "max" }[provider], windows }, ...patch };
+      plan: { copilot: "enterprise", agy: "pro", claude: "max" }[provider] ?? null, windows }, ...patch };
 }
 
 test("a host reading carries no account, only plan windows, and is accepted for fresh, cached and stale", () => {
@@ -667,6 +669,8 @@ test("a host reading carries no account, only plan windows, and is accepted for 
     assert.equal(parse(hostReport(T0, "copilot", { status })).data.status, status);
   }
   assert.deepEqual(parse(hostReport(T0, "agy"), "agy").data.reading.windows.map((w) => w.short), ["5h", "wk"]);
+  assert.deepEqual(parse(hostReport(T0, "opencode-go"), "opencode-go").data.reading.windows.map((w) => [w.id, w.short, w.long]),
+    [["session", "5h", "5-hour"], ["weekly_all", "wk", "Weekly"], ["monthly", "mo", "Monthly"]]);
   assert.deepEqual(parse(hostReport(T0, "claude"), "claude").data.reading.windows.map((w) => w.long),
     ["5-hour", "Weekly", "Weekly · Fable"]);
 
@@ -703,14 +707,14 @@ test("host readings are current while recent and become history afterwards; CLI 
   assert.equal(projectReading(reset, T0, true).history.windows.length, 1);
 });
 
-test("grants accept four providers and a version-1 grant is extended by changing only its providers", () => {
+test("grants accept five providers and a version-1 grant is extended by changing only its providers", () => {
   const row = grant("linux", A, GENERATION, ["codex", "claude"]);
   const old = readGrants([row]).get("linux");
-  const widened = { ...row, providers: ["codex", "claude", "copilot", "agy"] };
+  const widened = { ...row, providers: ["codex", "claude", "copilot", "agy", "opencode-go"] };
   const next = readGrants([widened]).get("linux");
-  assert.deepEqual(next.providers, ["agy", "claude", "codex", "copilot"]);
+  assert.deepEqual(next.providers, ["agy", "claude", "codex", "copilot", "opencode-go"]);
   for (const field of ["route", "generation", "coreDigest", "binding", "enabled"]) assert.equal(next[field], old[field]);
-  assert.equal(readGrants([{ ...row, providers: ["codex", "claude", "copilot", "agy", "codex"] }]), null);
+  assert.equal(readGrants([{ ...row, providers: ["codex", "claude", "copilot", "agy", "opencode-go", "codex"] }]), null);
   assert.equal(readGrants([{ ...row, providers: ["gemini"] }]), null);
 });
 
@@ -748,9 +752,9 @@ test("the Claude and GPT windows are accepted for Antigravity alone, with their 
     win("3p_monthly", 1, 604_800, null)]) assert.equal(parse("agy", [wrong]).reason, "malformed", wrong.id);
 });
 
-test("a remote host reading names its source: agy CLI for Antigravity, Omarchy collector for the rest", async () => {
+test("a remote host reading names its source: agy CLI, OpenCode server, or Omarchy collector", async () => {
   const f = fixture();
-  f.enrollment = [grant("linux", A, GENERATION, ["claude", "copilot", "agy"])];
+  f.enrollment = [grant("linux", A, GENERATION, ["claude", "copilot", "agy", "opencode-go"])];
   const copy = f.copy();
   f.quota = (_, provider) => reply(hostReport(f.now(), provider));
   await f.boot(copy);
@@ -758,8 +762,9 @@ test("a remote host reading names its source: agy CLI for Antigravity, Omarchy c
   const linux = hosts.find((host) => host.name === "linux");
   assert.deepEqual(linux.providers.map((p) => [p.provider, p.status, p.source]),
     [["codex", "unavailable", null], ["claude", "current", "Omarchy collector"],
-      ["copilot", "current", "Omarchy collector"], ["agy", "current", "agy CLI"]]);
+      ["copilot", "current", "Omarchy collector"], ["agy", "current", "agy CLI"],
+      ["opencode-go", "current", "OpenCode server"]]);
   assert.equal(copy.snapshot().remotes[0].providers.every(({ refreshable }) => typeof refreshable === "boolean"), true);
-  // The local list stays Codex and Claude: Copilot and Antigravity have no local collector here.
+  // The local list stays Codex and Claude: Copilot, Antigravity and OpenCode Go have no local collector here.
   assert.deepEqual(copy.snapshot().local.map((p) => p.provider), ["codex", "claude"]);
 });

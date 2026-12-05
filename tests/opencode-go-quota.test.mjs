@@ -11,6 +11,8 @@ const { default: provider, parse } = await import(`${root}/providers/opencode-go
 const { fetchedState, NEVER_FETCHED } = await import(`${root}/lib/fetch-state.js`);
 const { barModel, cardModel } = await import(`${root}/lib/view.js`);
 const { effectivePrefs } = await import(`${root}/lib/prefs.js`);
+const { parseOpenCodeGoReply, readOpenCodeGoState } = await import("../scripts/quota/opencode-go.mjs");
+const { cliContext } = await import("../scripts/quota/runtime.mjs");
 
 const HELPER = fileURLToPath(new URL(`${root}/helpers/opencode-go-limits.sh`, import.meta.url));
 const NOW = 2_000_000_000;
@@ -200,4 +202,68 @@ test("the bar and the card show the windows, keep a signed-out group and drop an
     [["opencode-go", "Not signed in to OpenCode Console"]]);
   const absent = views({ code: 127, stdout: "" });
   assert.deepEqual([absent.bar.groups, absent.card.groups], [[], []]);
+});
+
+test("host parser: maps valid, unavailable, signed-out, unsupported, expired and malformed replies", () => {
+  const ok = parseOpenCodeGoReply(`banner line\n${reply(signedIn(GO))}`, NOW);
+  assert.deepEqual(ok, {
+    status: "ok",
+    current: true,
+    reading: {
+      observedAt: NOW,
+      source: "host",
+      account: null,
+      plan: null,
+      windows: [
+        { id: "session", short: "5h", long: "5-hour", percent: 12, resetsAt: 2000003600, durationSec: 18000 },
+        { id: "weekly_all", short: "wk", long: "Weekly", percent: 100, resetsAt: 2000604800, durationSec: 604800 },
+        { id: "monthly", short: "mo", long: "Monthly", percent: 34, resetsAt: 2002592000, durationSec: null },
+      ],
+    },
+  });
+
+  const expiredGo = {
+    rolling: { percent: 12, limited: false, resetsAt: (NOW - 60) * 1000 },
+    weekly: { percent: 50, limited: false, resetsAt: (NOW - 60) * 1000 },
+    monthly: { percent: 34, limited: false, resetsAt: (NOW - 60) * 1000 },
+  };
+  const expired = parseOpenCodeGoReply(reply(signedIn(expiredGo)), NOW);
+  assert.equal(expired.status, "ok");
+  assert.equal(expired.current, false);
+
+  assert.deepEqual(parseOpenCodeGoReply(STOPPED_MARKER, NOW), { status: "unavailable", reading: null, current: false });
+  assert.deepEqual(parseOpenCodeGoReply(UNAVAILABLE_MARKER, NOW), { status: "unavailable", reading: null, current: false });
+  assert.deepEqual(parseOpenCodeGoReply(reply(null), NOW), { status: "auth-expired", reading: null, current: false });
+  assert.deepEqual(parseOpenCodeGoReply(reply(signedIn(null)), NOW), { status: "unsupported", reading: null, current: false });
+  const { go: _removed, ...withoutGo } = signedIn(GO);
+  assert.deepEqual(parseOpenCodeGoReply(reply(withoutGo), NOW), { status: "unsupported", reading: null, current: false });
+  for (const bad of ["", "not json", '{"location":{}}', reply("text"), reply([]),
+    reply(signedIn("bad")), reply(signedIn({ ...GO, monthly: { percent: 101, resetsAt: 2002592000000 } })),
+    reply(signedIn({ ...GO, rolling: { percent: 10, resetsAt: 0 } }))]) {
+    assert.deepEqual(parseOpenCodeGoReply(bad, NOW), { status: "malformed", reading: null, current: false }, bad);
+  }
+});
+
+test("host collector: maps exit codes and enriches PATH with ~/.local/bin and ~/.opencode/bin", async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "opencode-go-host-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const makeScript = (name, body) => {
+    const file = path.join(dir, name);
+    writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  const ctx = () => ({ ...cliContext(dir), env: { HOME: dir, PATH: "/usr/bin:/bin" } });
+
+  assert.deepEqual(await readOpenCodeGoState(NOW, ctx(), makeScript("missing.sh", "exit 127")),
+    { status: "missing-cli", reading: null, current: false });
+  assert.deepEqual(await readOpenCodeGoState(NOW, ctx(), makeScript("fail.sh", "exit 1")),
+    { status: "unavailable", reading: null, current: false });
+  const pathCheck = makeScript("path-check.sh", `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) exit 2 ;; esac
+case ":$PATH:" in *":$HOME/.opencode/bin:"*) ;; *) exit 3 ;; esac
+printf '%s' '${reply(signedIn(GO)).trim()}'`);
+  const enriched = await readOpenCodeGoState(NOW, ctx(), pathCheck);
+  assert.equal(enriched.status, "ok");
+  assert.equal(enriched.current, true);
+  assert.deepEqual(enriched.reading.windows.map((w) => [w.id, w.short, w.percent]),
+    [["session", "5h", 12], ["weekly_all", "wk", 100], ["monthly", "mo", 34]]);
 });

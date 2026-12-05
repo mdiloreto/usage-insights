@@ -14,6 +14,7 @@ const PLANS = {
   claude: new Set(["free", "pro", "max", "team", "enterprise"]),
   copilot: new Set(["free", "pro", "pro+", "business", "enterprise"]),
   agy: new Set(["free", "pro", "ultra"]),
+  "opencode-go": new Set(),
 };
 const SCOPES = ["Opus", "Sonnet", "Haiku", "Fable", "Cowork"];
 export const MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
@@ -70,6 +71,7 @@ function labels(provider, id, durationSec) {
   if (provider === "copilot") return id === "monthly" && durationSec === null ? ["mo", "Monthly"] : null;
   if (id === "session" && durationSec === 5 * HOUR) return ["5h", "5-hour"];
   if (id === "weekly_all" && durationSec === WEEK) return ["wk", "Weekly"];
+  if (provider === "opencode-go") return id === "monthly" && durationSec === null ? ["mo", "Monthly"] : null;
   if (provider === "agy") {
     if (id === "3p_session" && durationSec === 5 * HOUR) return ["C+G 5h", "Claude and GPT · 5-hour"];
     return id === "3p_weekly" && durationSec === WEEK ? ["C+G wk", "Claude and GPT · Weekly"] : null;

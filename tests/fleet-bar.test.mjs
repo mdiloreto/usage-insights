@@ -108,6 +108,20 @@ test("a remote Antigravity reading is named for agy and shows its Claude and GPT
   assert.deepEqual(group(arch, "agy").segments.map((s) => [s.short, s.text]), [["C+G wk", "7%"]]);
 });
 
+test("a remote OpenCode Go reading is named for OpenCode server and appears only when reported", () => {
+  const remote = linuxHost();
+  remote.providers.push(item("opencode-go", { current: current("host", NOW - 2 * MIN, [
+    win("session", "5h", "5-hour", 12, NOW + 3600, 18000),
+    win("weekly_all", "wk", "Weekly", 44, NOW + 3 * DAY, 604800),
+    win("monthly", "mo", "Monthly", 34, NOW + 10 * DAY, null),
+  ]) }));
+  const [arch] = harness(project(remote)).model().remotes;
+  assert.deepEqual(arch.groups.map((g) => g.providerId), ["claude", "codex", "copilot", "agy", "opencode-go"]);
+  assert.equal(detail(arch, "opencode-go").source, "OpenCode server · 2 min ago");
+  assert.deepEqual(group(arch, "opencode-go").segments.map((s) => [s.short, s.text]),
+    [["5h", "12%"], ["wk", "44%"], ["mo", "34%"]]);
+});
+
 test("the Fable window comes from host readings and is offered only when reported", () => {
   const withFable = harness(project(linuxHost())).model().remotes[0];
   assert.equal(withFable.fable?.id, "weekly_scoped:Fable");
@@ -129,13 +143,16 @@ test("copilot and antigravity appear only for machines that report them", () => 
   assert.deepEqual(arch.groups.map((g) => g.providerId), ["claude", "codex"]);
 });
 
-test("with no remote machines the model is absent, and an unanswered Antigravity stays out of the local host", () => {
-  const { model } = harness(project());
+test("with no remote machines the model is absent, and unanswered optional providers stay out of the local host", () => {
+  const { model, adapter } = harness(project());
   assert.equal(model(), null);
   assert.deepEqual(PROVIDERS.map((p) => p.id), ["claude", "codex", "agy", "opencode-go", "opencode", "pi"]);
   assert.equal(new Set(ALL_PROVIDERS.map((p) => p.id)).size, ALL_PROVIDERS.length, "no provider is listed twice");
-  const local = harness(project(linuxHost())).model(null).local;
-  assert.deepEqual(local.groups.map((g) => g.providerId), ["claude", "codex", "opencode-go"]);
+  const proj = project(linuxHost());
+  const local = harness(proj).model(null).local;
+  assert.deepEqual(local.groups.map((g) => g.providerId), ["claude", "codex"]);
+  const installed = adapter.model(proj, null, effectivePrefs(), { local: { "opencode-go": { installed: true } }, now: NOW }).local;
+  assert.deepEqual(installed.groups.map((g) => g.providerId), ["claude", "codex", "opencode-go"]);
 });
 
 const called = (node, method) => node.calls.find(([name]) => name === method)?.[1];
