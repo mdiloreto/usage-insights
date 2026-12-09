@@ -50,7 +50,7 @@ For each provider and host, the helper SHALL select exactly one source for a rea
 
 ### Requirement: Show remote Claude, Copilot and Antigravity like This Computer
 
-In a remote space, Follow Space SHALL show the providers the host has qualified, with the same native icons and window labels as This Computer. Claude SHALL show its 5h and weekly windows, and a Fable window only when the record reports one. Copilot SHALL show its monthly allowance as a plan window and SHALL keep a true 100% numeric. Antigravity SHALL show the session and weekly windows of the host's own `agy` report, and its Claude and GPT windows (`3p_session`, `3p_weekly`), labelled `C+G 5h` and `C+G wk`, when reported; its source SHALL be named `agy CLI`, not the Omarchy collector. A provider the host has not qualified SHALL stay unavailable.
+In a remote space, Follow Space SHALL show the providers the host has qualified, with the same native icons and window labels as This Computer. Claude SHALL show its 5h and weekly windows, and a Fable window only when the record reports one. Copilot SHALL show its monthly allowance as a plan window and SHALL keep a true 100% numeric. Antigravity SHALL show the session and weekly windows of the host's own `agy` report, and, when reported, its Claude and GPT windows (`3p_session`, `3p_weekly`, labelled `C+G 5h` and `C+G wk`) in the details panel but never on the bar; its source SHALL be named `agy CLI`, not the Omarchy collector. A provider the host has not qualified SHALL stay unavailable.
 
 #### Scenario: Linux space shows Claude windows
 

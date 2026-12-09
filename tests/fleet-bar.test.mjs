@@ -32,6 +32,7 @@ const { limitsPanel } = await import(`${root}/ui/panel.js`);
 const { statusBar } = await import(`${root}/ui/bar.js`);
 const { providerIcon } = await import(`${root}/ui/kit.js`);
 const { settingsPanel } = await import(`${root}/ui/settings.js`);
+const { settingsRows } = await import(`${root}/lib/settings.js`);
 const { KEY_PREFS, viewActions } = await import(`${root}/actions.js`);
 const { shared } = await import("herdr");
 const { createIdentity, cleanName, osFromUname } = await import(`${root}/fleet/identity.js`);
@@ -895,6 +896,33 @@ test("hiding this computer's Antigravity windows does not bring another machine'
   const here = barFleet(remotes, { local: localAgy(MIN), prefs });
   assert.deepEqual(here.groups, [here.local]);
   assert.deepEqual(group(here.local, "agy").segments, []);
+});
+
+const thirdPartyOnly = () => answered(JSON.stringify({ attemptedAt: NOW - MIN, outcome: "ok", observedAt: NOW - MIN,
+  report: { status: "SUCCESS", num_turns: 0, command: { name: "usage", data: { groups: [{ buckets: [
+    { id: "3p-5h", remaining_fraction: 0.5, reset_time: iso(NOW + 3600) },
+    { id: "3p-weekly", remaining_fraction: 0.5, reset_time: iso(NOW + 3 * DAY) },
+  ] }] } } } }));
+const thirdPartyHost = () => item("agy", { current: current("host", NOW - MIN, thirdParty(40)) });
+
+test("a local Antigravity reading with only Claude and GPT windows does not block lending a remote one", () => {
+  const models = barFleet([machine("arch"), machine("studio", liveAgy(MIN, 30))], { local: thirdPartyOnly() });
+  assert.equal(lent(models).lent, true);
+  assert.deepEqual(lent(models).groups[0].segments.map((s) => s.short), ["5h", "wk"]);
+});
+
+test("a remote with only Claude and GPT windows never puts an empty Antigravity frame on the bar", () => {
+  const models = barFleet([machine("arch", thirdPartyHost())], { local: localAgy(MIN), focused: "arch" });
+  for (const host of models.groups) {
+    for (const g of host.groups.filter((x) => x.providerId === "agy")) assert.ok(g.segments.length > 0, `${host.chip}`);
+  }
+});
+
+test("settings list only the Antigravity windows the bar can show", () => {
+  const state = { agy: { installed: true, lastGood: null, report: { status: "ok",
+    ...current("test", NOW - MIN, [...agyWindows(10), ...thirdParty(10)]) } } };
+  const [row] = settingsRows(effectivePrefs(), state, [agy]);
+  assert.deepEqual(row.windows.map((w) => w.id), ["session", "weekly_all"]);
 });
 
 test("a machine lends a current Antigravity reading only when it has a window to show", () => {

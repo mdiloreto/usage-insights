@@ -74,6 +74,7 @@ function remoteStates(machine, now, prefs, providers) {
   }));
 }
 
+const isAgyProvider = (p) => p.id === "agy";
 const isAgy = (group) => group.providerId === "agy";
 
 // What one machine's Antigravity can offer the bar, or null where it never had a reading. A reading is
@@ -134,8 +135,9 @@ export function fleetModels(projection, prefs, selection, localSource, identity 
   const groups = mode === "combined"
     ? [local, selected ? groupFor(selected) : { label: choices.length ? "Choose remote" : "No remote available", groups: [] }]
     : [activeRemote ? groupFor(activeRemote) : activeMachine === null ? local : { label: "Active machine unknown", groups: [] }];
-  // This computer's is judged on every window, so hiding them does not bring another machine's onto the bar.
-  const currentHere = currentWindows(states.agy, localSource.now).length > 0;
+  // This computer's is judged on every window it can show, so hiding them does not bring another machine's onto the bar.
+  const agyProvider = providers.find(isAgyProvider);
+  const currentHere = currentWindows(states.agy, localSource.now).some((w) => !isOffBar(agyProvider, w));
   const agyReadings = [agyReading(local, states.agy, currentHere),
     ...remotes.map((host) => agyReading(host, host.machine.states?.agy))];
   const bar = isShown(prefs, "agy") ? withLentAgy(groups, agyReadings.filter(Boolean)) : groups;
