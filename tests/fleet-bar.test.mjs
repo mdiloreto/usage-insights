@@ -130,6 +130,36 @@ test("the Fable window comes from host readings and is offered only when reporte
   assert.equal(harness(project(plain)).model().remotes[0].fable, undefined);
 });
 
+function enterpriseHost(observedAt = NOW - 5 * MIN) {
+  const remote = linuxHost();
+  remote.providers[0] = item("claude", { reason: "cached", current: current("cli", observedAt, [
+    { ...win("frontier_credit", "Frontier credit", "Frontier credit", 6, NOW + 7 * DAY, null), kind: "credit",
+      money: { currency: "$", usedMinor: 120000, limitMinor: 2000000 } },
+    { ...win("monthly_spend_limit", "Monthly usage credits", "Monthly usage credits", 38, null, null), kind: "spend",
+      money: { currency: "$", usedMinor: 22800, limitMinor: 60000, resetLabel: "Jan 1, 2027" } },
+  ]) });
+  return remote;
+}
+
+test("a remote Claude reading with only credit and spend shows both on the bar", () => {
+  const [arch] = harness(project(enterpriseHost())).model().remotes;
+  const claude = group(arch, "claude");
+  assert.equal(claude.mark, null, "no dash while credit and spend are current");
+  assert.deepEqual(claude.segments.map((s) => s.id), ["frontier_credit", "monthly_spend_limit"]);
+  assert.match(claude.segments[0].text, /^6%/);
+  assert.match(claude.segments[1].text, /^38%/);
+  assert.equal(detail(arch, "claude").failed, false);
+  assert.deepEqual(detail(arch, "claude").rows.map((r) => [r.long, r.percent, r.detail]),
+    [["Frontier credit", "6%", ""], ["Monthly usage credits", "38%", ""]], "amounts stay in the credit and spend block alone");
+  assert.deepEqual(arch.machine.states.claude.measurements.map((m) => m.money.usedMinor), [120000, 22800]);
+});
+
+test("a stale remote credit and spend reading stays a dash, never a number", () => {
+  const [arch] = harness(project(enterpriseHost(NOW - 16 * MIN))).model().remotes;
+  assert.equal(group(arch, "claude").mark, "—");
+  assert.deepEqual(group(arch, "claude").segments, []);
+});
+
 test("an unavailable machine shows dashes and the machine reason, never a reading", () => {
   const [arch] = harness(project(linuxHost({ state: "unreachable" }))).model().remotes;
   assert.ok(arch.groups.every((g) => g.mark === "—" && g.segments.length === 0));
