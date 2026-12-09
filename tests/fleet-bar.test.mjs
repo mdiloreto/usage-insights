@@ -32,6 +32,7 @@ const { limitsPanel } = await import(`${root}/ui/panel.js`);
 const { statusBar } = await import(`${root}/ui/bar.js`);
 const { providerIcon } = await import(`${root}/ui/kit.js`);
 const { settingsPanel } = await import(`${root}/ui/settings.js`);
+const { settingsRows } = await import(`${root}/lib/settings.js`);
 const { KEY_PREFS, viewActions } = await import(`${root}/actions.js`);
 const { shared } = await import("herdr");
 const { createIdentity, cleanName, osFromUname } = await import(`${root}/fleet/identity.js`);
@@ -99,13 +100,14 @@ test("details name the source and age of every current reading, and keep stale r
   assert.equal(detail(arch, "copilot").rows[0].percent, "100%");
 });
 
-test("a remote Antigravity reading is named for agy and shows its Claude and GPT window", () => {
+test("a remote Antigravity reading is named for agy and keeps its Claude and GPT window off the bar", () => {
   const remote = linuxHost();
   remote.providers[3] = item("agy", { current: current("host", NOW - MIN,
     [win("3p_weekly", "C+G wk", "Claude and GPT · Weekly", 7, NOW + 3 * DAY, 604800)]) });
   const [arch] = harness(project(remote)).model().remotes;
   assert.equal(detail(arch, "agy").source, "agy CLI · just now");
-  assert.deepEqual(group(arch, "agy").segments.map((s) => [s.short, s.text]), [["C+G wk", "7%"]]);
+  assert.deepEqual(group(arch, "agy").segments, []);
+  assert.deepEqual(detail(arch, "agy").rows.map((r) => [r.long, r.percent]), [["Claude and GPT · Weekly", "7%"]]);
 });
 
 test("a remote OpenCode Go reading is named for OpenCode server and appears only when reported", () => {
@@ -695,6 +697,24 @@ const localAgy = (age) => answered(localState({ age }));
 const datedLocalAgy = (age) => answered(localState({ age, resetsAt: [NOW - 1, NOW - 1] }));
 const noLocalAgy = () => answered("", NOT_INSTALLED);
 
+const thirdParty = (percent) => [win("3p_session", "C+G 5h", "Claude and GPT · 5-hour", percent, NOW + 3600, 18000),
+  win("3p_weekly", "C+G wk", "Claude and GPT · Weekly", percent, NOW + 3 * DAY, 604800)];
+
+test("Antigravity's Claude and GPT windows are never on the bar, even when they are the tightest", () => {
+  const remote = linuxHost();
+  remote.providers[3] = item("agy", { current: current("host", NOW - MIN, [...agyWindows(5), ...thirdParty(99)]) });
+  const [arch] = harness(project(remote)).model().remotes;
+  const fresh = { installed: true, lastGood: null, report: { status: "ok",
+    ...current("test", NOW - MIN, [...agyWindows(5), ...thirdParty(99)]) } };
+  const { local } = harness(project(linuxHost())).adapter.model(project(linuxHost()), null, effectivePrefs(), { local: { agy: fresh }, now: NOW });
+  for (const [name, host] of [["remote", arch], ["local", local]]) {
+    assert.deepEqual(group(host, "agy").segments.map((s) => s.short), ["5h", "wk"], `${name}: expanded`);
+    assert.equal(group(host, "agy").tight.short, "5h", `${name}: the tightest window is a shown one`);
+    assert.deepEqual(group({ groups: host.summary }, "agy").segments.map((s) => s.short), ["5h"], `${name}: collapsed`);
+    assert.deepEqual(detail(host, "agy").rows.map((r) => r.id), ["session", "weekly_all", "3p_session", "3p_weekly"], `${name}: details`);
+  }
+});
+
 function barFleet(remotes, { local = {}, focused = null, mode = "follow", selected, prefs = effectivePrefs() } = {}) {
   const projection = project(...remotes);
   const saved = { mode, selected: selected ? { route: selected, label: selected } : null, collapsed: [] };
@@ -876,6 +896,33 @@ test("hiding this computer's Antigravity windows does not bring another machine'
   const here = barFleet(remotes, { local: localAgy(MIN), prefs });
   assert.deepEqual(here.groups, [here.local]);
   assert.deepEqual(group(here.local, "agy").segments, []);
+});
+
+const thirdPartyOnly = () => answered(JSON.stringify({ attemptedAt: NOW - MIN, outcome: "ok", observedAt: NOW - MIN,
+  report: { status: "SUCCESS", num_turns: 0, command: { name: "usage", data: { groups: [{ buckets: [
+    { id: "3p-5h", remaining_fraction: 0.5, reset_time: iso(NOW + 3600) },
+    { id: "3p-weekly", remaining_fraction: 0.5, reset_time: iso(NOW + 3 * DAY) },
+  ] }] } } } }));
+const thirdPartyHost = () => item("agy", { current: current("host", NOW - MIN, thirdParty(40)) });
+
+test("a local Antigravity reading with only Claude and GPT windows does not block lending a remote one", () => {
+  const models = barFleet([machine("arch"), machine("studio", liveAgy(MIN, 30))], { local: thirdPartyOnly() });
+  assert.equal(lent(models).lent, true);
+  assert.deepEqual(lent(models).groups[0].segments.map((s) => s.short), ["5h", "wk"]);
+});
+
+test("a remote with only Claude and GPT windows never puts an empty Antigravity frame on the bar", () => {
+  const models = barFleet([machine("arch", thirdPartyHost())], { local: localAgy(MIN), focused: "arch" });
+  for (const host of models.groups) {
+    for (const g of host.groups.filter((x) => x.providerId === "agy")) assert.ok(g.segments.length > 0, `${host.chip}`);
+  }
+});
+
+test("settings list only the Antigravity windows the bar can show", () => {
+  const state = { agy: { installed: true, lastGood: null, report: { status: "ok",
+    ...current("test", NOW - MIN, [...agyWindows(10), ...thirdParty(10)]) } } };
+  const [row] = settingsRows(effectivePrefs(), state, [agy]);
+  assert.deepEqual(row.windows.map((w) => w.id), ["session", "weekly_all"]);
 });
 
 test("a machine lends a current Antigravity reading only when it has a window to show", () => {
@@ -1275,6 +1322,39 @@ test("readings never change the quota side, at any width", () => {
       }
     }
   }
+});
+
+// The reported machine: enough providers that the quota side alone nearly fills a wide bar.
+const crowdedHost = () => linuxHost({ providers: [
+  item("claude", { current: current("host", NOW - MIN, [
+    win("session", "5h", "5-hour", 56, NOW + 3600, 18000),
+    win("weekly_all", "wk", "Weekly", 22, NOW + 3 * DAY, 604800),
+    win("weekly_scoped:Fable", "Fable", "Weekly · Fable", 2, NOW + 3 * DAY, 604800),
+  ], "max") }),
+  item("codex", { current: current("cli", NOW - MIN, [win("codex:primary", "wk", "Weekly", 100, NOW + 3 * DAY, 604800)], "pro") }),
+  item("agy", { current: current("host", NOW - MIN, [
+    win("session", "5h", "5-hour", 38, NOW + 3600, 18000),
+    win("weekly_all", "wk", "Weekly", 75, NOW + 3 * DAY, 604800), ...thirdParty(0)]) }),
+  item("opencode-go", { current: current("host", NOW - MIN, [
+    win("session", "5h", "5-hour", 0, NOW + 3600, 18000),
+    win("weekly", "wk", "Weekly", 0, NOW + 3 * DAY, 604800),
+    win("monthly", "mo", "Monthly", 100, NOW + 10 * DAY, null)]) }),
+] });
+const crowded = (resources) => resourceModels(resources, { remotes: [crowdedHost()], local: localStates, focused: "arch" });
+const shownAgyShorts = (fleet) => fleet.groups.flatMap((h) => h.groups.filter((g) => g.providerId === "agy").flatMap((g) => g.segments.map((s) => s.short)));
+
+test("taking Antigravity's Claude and GPT windows off the bar leaves room for the meter without losing usage bars", () => {
+  const width = 1500;
+  const readings = published(reading("arch", 12, 61, 27));
+  const fleet = fleetBar(crowded(readings), width, [], true);
+  assert.equal(fleet.density, DENSITY.FULL);
+  assert.equal(metersOf(fleet).length, 1);
+  assert.deepEqual(shownAgyShorts(fleet), ["5h", "wk"]);
+  // With those two windows on the bar, as before, the same width has no meter.
+  const onBar = crowded(readings);
+  const agyGroup = onBar.groups[0].groups.find((g) => g.providerId === "agy");
+  agyGroup.segments.push(...thirdParty(0).map((w) => segmentView(w, NOW, false)));
+  assert.equal(fleetBar(onBar, width, [], true).meters, undefined);
 });
 
 test("without a usable reading the fleet bar is drawn exactly as with none", () => {
