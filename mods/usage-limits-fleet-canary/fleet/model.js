@@ -1,7 +1,7 @@
 import { ago } from "../lib/format.js";
 import { effectivePrefs, isShown } from "../lib/prefs.js";
 import { errorReport } from "../lib/report.js";
-import { DENSITY, NO_READING, barModel, cardModel, groupWidth, isStale, pillWidth, sessionNumbersWidth, tightest } from "../lib/view.js";
+import { DENSITY, NO_READING, barModel, cardModel, groupWidth, isOffBar, isStale, pillWidth, sessionNumbersWidth, tightest } from "../lib/view.js";
 import { PROVIDERS, REMOTE_PROVIDERS } from "../providers/index.js";
 import { THIS_COMPUTER, chipText } from "./identity.js";
 import { resourcePills } from "./resources.js";
@@ -28,8 +28,9 @@ function currentWindows(state, now) {
 function compactGroups(states, providers, prefs, now) {
   return barModel(states, prefs, now, providers).groups.map((group) => {
     if (group.spend != null) return group;
+    const provider = providers.find((p) => p.id === group.providerId);
     const windows = currentWindows(states[group.providerId], now)
-      .filter((w) => isShown(prefs, group.providerId, w.id) && (!isFable(w) || fableEnabled(prefs)));
+      .filter((w) => isShown(prefs, group.providerId, w.id) && !isOffBar(provider, w) && (!isFable(w) || fableEnabled(prefs)));
     const best = tightest(windows, now);
     const segments = best ? group.segments.filter((s) => s.expired ? !isFable(s) : windows.some((w) => w.id === s.id)) : [];
     return { ...group, mark: segments.length ? null : NO_READING, segments, tight: segments.find((s) => s.id === best?.id) };
