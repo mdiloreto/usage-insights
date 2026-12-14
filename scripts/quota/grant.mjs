@@ -8,6 +8,10 @@ import { directory, homeDirectory } from "./state.mjs";
 
 export const BINDING = /^[0-9a-f]{64}$/;
 const CORE_ID = /^[0-9a-f]{32}$/;
+// Core's patch releases update hosts on their own, so trust the 0.1 line from
+// the qualified 0.1.20 on; any other line or malformed version fails closed.
+const CORE_VERSION = /^0\.1\.([1-9]\d{1,5})$/;
+const MIN_CORE_PATCH = 20;
 const DOMAIN = "quota:host-binding:v1\0";
 const CORE_REQUEST = '{"jsonrpc":"2.0","id":1,"method":"server.status","params":{}}\n';
 const CORE_LIMIT = 16 * 1024;
@@ -107,7 +111,8 @@ function coreStatus(socketPath, signal) {
         const message = JSON.parse(result.toString("utf8"));
         const id = message?.result?.core?.id;
         const pid = message?.result?.pid;
-        if (message?.jsonrpc === "2.0" && message.id === 1 && message.result?.version === "0.1.20" &&
+        if (message?.jsonrpc === "2.0" && message.id === 1 && typeof message.result?.version === "string" &&
+          Number(CORE_VERSION.exec(message.result.version)?.[1]) >= MIN_CORE_PATCH &&
           !Object.hasOwn(message, "error") && typeof id === "string" && CORE_ID.test(id) && validPid(pid)) {
           return finish({ id, pid });
         }
