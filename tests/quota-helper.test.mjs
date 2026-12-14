@@ -411,6 +411,18 @@ test("missing, invalid, and oversized Core contexts fail closed without a CLI or
   await assert.rejects(f.calls(), { code: "ENOENT" });
 });
 
+test("Core 0.1 patch releases from 0.1.20 on authorize; older and other lines fail closed", async (t) => {
+  const f = await fixture(t);
+  f.core.version = "0.1.23";
+  assert.equal((await f.quota("read", "codex", true)).status, "fresh");
+  await f.enroll();
+  assert.equal((await f.quota("read", "codex", true)).binding, f.binding);
+  for (const version of ["0.1.19", "0.2.0", "1.1.23", "0.1.023", "0.1.23-rc.1", "0.1.", "v0.1.23", ["0.1.23"]]) {
+    f.core.version = version;
+    assertDenied(await f.quota(), "unavailable");
+  }
+});
+
 test("default runtime Core authorizes through a real ancestor without an inherited socket", async (t) => {
   const local = await fixture(t, { useDefault: true });
   assert.equal(local.env.HC_SOCKET, undefined);
