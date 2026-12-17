@@ -6,6 +6,8 @@ import { createQuotaCoordinator, EXEC_TIMEOUT_MS, FLIGHT_MS, LAUNCHER, LEASE_MS,
   REVISION_KEY as OWNER_KEY, REGISTRY_TIMEOUT_MS, TICK_MS } from "../mods/insights/fleet-quota/coordinator.mjs";
 import { fingerprintCore, parseMachineRegistry, parseQuotaReply, projectReading, readGrants, STALE_SECONDS, WIRE_VERSION } from "../mods/insights/fleet-quota/protocol.mjs";
 import { insightQuotaHosts } from "../mods/insights/quota-projection.mjs";
+import { createQuotaEnrollmentStore as insightsStore } from "../mods/insights/fleet-quota/enrollments.mjs";
+import { createQuotaEnrollmentStore as barStore } from "../mods/usage-limits-fleet-canary/fleet-quota/enrollments.mjs";
 
 const T0 = 1_795_410_000;
 const A = "b63d6e49d5c57fd6474fef54938abf77";
@@ -53,6 +55,7 @@ function fixture() {
     quota: (_, provider) => reply(report(f.now(), provider)), now: () => T0 + Math.floor(elapsed / 1000),
     rotateRuntime: () => { runtimeGlobal = {}; }, scans: () => scans };
   f.runtime = () => runtimeGlobal;
+  f.monotonic = () => elapsed;
   const exec = (cmd, args, options) => {
     if (cmd === "hc") {
       scans++;
@@ -280,6 +283,33 @@ test("one process owner shares data; uses Core ID in on, not route, labels or mi
   }
   for (let i = 0; i < 15; i++) await f.step(TICK_MS, first, second);
   assert.equal(f.calls.length, 1);
+});
+
+test("the bar and Insights share one runtime, so both show the quota whichever owns the lease", async () => {
+  const seen = {};
+  for (const owner of ["bar", "insights"]) {
+    const f = fixture();
+    const viewer = (createStore) => {
+      const store = createStore({ appHome: () => "/test/herdr", checking: () => false, monotonic: f.monotonic,
+        runtimeGlobal: f.runtime(), writeTextFile: async () => assert.fail("unexpected tombstone"),
+        readTextFile: async (path) => path.endsWith("/enrollments.json") ?
+          JSON.stringify({ version: 1, grants: [grant()] }) : null });
+      const copy = f.copy({ readEnrollments: store.readEnrollments, invalidateEnrollment: store.invalidateEnrollment });
+      assert.equal(copy.mount(), true);
+      return { ...copy, observe: store.observe };
+    };
+    const bar = viewer(barStore);
+    const insights = viewer(insightsStore);
+    const copies = owner === "bar" ? [bar, insights] : [insights, bar];
+    for (let second = 0; second < 60; second++) {
+      void bar.observe();
+      void insights.observe();
+      await f.step(1_000, ...copies);
+    }
+    seen[owner] = { bar: remote(bar).status, insights: remote(insights).status, reads: f.calls.length > 0 };
+  }
+  const healthy = { bar: "ready", insights: "ready", reads: true };
+  assert.deepEqual(seen, { bar: healthy, insights: healthy });
 });
 
 test("refresh only targets one provider and joins same-pair requests without confusing cache with freshness", async () => {
