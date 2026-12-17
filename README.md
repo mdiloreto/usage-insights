@@ -130,16 +130,13 @@ beside the quotas allows, and nothing extra otherwise.
 - **Another machine:** its providers are not asked until you install the quota
   helper there (Linux: `sh scripts/install-quota.sh`, or the
   [host command](#install-or-upgrade-a-linux-host), then
-  `sh scripts/install-quota.sh enroll`) and add that grant by hand to a viewer's
-  enrollment file:
-  `<app home>/data/fleet-quota/enrollments.json` for the dashboard,
-  `<app home>/data/fleet-quota-canary/enrollments.json` for the bar. `enroll`
-  prints only the binding; you write the rest of the grant (each mod's
+  `sh scripts/install-quota.sh enroll`) and add that grant by hand to the
+  viewer's enrollment file, `<app home>/data/fleet-quota/enrollments.json`. The
+  dashboard and the bar share it. `enroll` prints only the binding, and running
+  it again replaces it; you write the rest of the grant (each mod's
   `fleet-quota/enrollments.mjs` checks the file, and `readGrants` and
-  `fingerprintCore` in its `fleet-quota/protocol.mjs` define the values). To use
-  both viewers, put the same binding in both files; running `enroll` again
-  replaces it. Each viewer reads only its own file. While loaded, it may ask the
-  helper, only about the providers in that grant:
+  `fingerprintCore` in its `fleet-quota/protocol.mjs` define the values). While
+  loaded, either one may ask the helper, only about the providers in that grant:
   - Codex through `codex app-server`, falling back to the Omarchy collector's
     record.
   - Claude through `claude -p` `get_usage`, or `/usage` in a hidden terminal
