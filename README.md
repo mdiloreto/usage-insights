@@ -149,6 +149,12 @@ beside the quotas allows, and nothing extra otherwise.
     that machine, if present. That is the [refresh helper](#install-or-upgrade-a-linux-host),
     and it may contact the provider.
 
+  Disabling or removing the grant stops both viewers. Older versions of the bar
+  read `data/fleet-quota-canary/` instead. When upgrading from one, move its
+  `enrollments.json` to `data/fleet-quota/` if there is none there, move any
+  `revoked-*.json` too, so a revoked grant stays revoked, and restart Herdr: a
+  running app keeps the folder it loaded first.
+
   Under one grant, the helper starts a CLI quota check for a provider at most
   every five minutes, or every 30 seconds on a manual refresh, and less often
   after repeated failures. One Claude check can make both requests above. In
